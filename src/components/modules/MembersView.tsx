@@ -1,0 +1,427 @@
+import React, { useMemo, useState } from 'react';
+import { Download, Eye, Search, ShieldAlert, UserCheck, UserX, X } from 'lucide-react';
+import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { resolveAssetUrl } from '../../lib/assetUrl';
+import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
+import { MemberDossier, MemberStatus, PlatformSettings, UserAccount } from '../../types/synapeci';
+import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
+import { MemberCard3D } from '../three/MemberCard3D';
+
+interface MembersViewProps {
+  members: MemberDossier[];
+  currentUser: UserAccount | null;
+  settings: PlatformSettings | null;
+}
+
+export const MembersView: React.FC<MembersViewProps> = ({ members, currentUser, settings }) => {
+  const [search, setSearch] = useState('');
+  const [regionFilter, setRegionFilter] = useState('TOUTES');
+  const [statusFilter, setStatusFilter] = useState<'TOUS' | MemberStatus>('TOUS');
+  const [selectedMember, setSelectedMember] = useState<MemberDossier | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Enforce role-based territorial scoping
+  const scopedMembers = useMemo(() => {
+    if (!currentUser) return [];
+    if (
+      currentUser.role === 'super_admin' ||
+      currentUser.role === 'admin_national' ||
+      currentUser.role === 'operateur_cartes'
+    ) {
+      return members;
+    }
+    if (currentUser.role === 'responsable_regional' && currentUser.assignedRegion) {
+      return members.filter((m) => m.region === currentUser.assignedRegion);
+    }
+    if (currentUser.role === 'responsable_section' && currentUser.assignedSection) {
+      return members.filter((m) => m.section === currentUser.assignedSection);
+    }
+    return members;
+  }, [members, currentUser]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return scopedMembers.filter((m) => {
+      if (regionFilter !== 'TOUTES' && m.region !== regionFilter) return false;
+      if (statusFilter !== 'TOUS' && m.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        m.firstName.toLowerCase().includes(q) ||
+        m.lastName.toLowerCase().includes(q) ||
+        m.matricule.toLowerCase().includes(q) ||
+        m.establishment.toLowerCase().includes(q) ||
+        m.cniNumber.toLowerCase().includes(q)
+      );
+    });
+  }, [scopedMembers, search, regionFilter, statusFilter]);
+
+  const handleStatusChange = async (member: MemberDossier, nextStatus: MemberStatus) => {
+    if (!currentUser) return;
+    setBusyId(member.id);
+    const nextCardStatus =
+      nextStatus === 'suspendu' || nextStatus === 'radie'
+        ? 'revoquee'
+        : member.cardStatus === 'revoquee'
+        ? 'produite'
+        : member.cardStatus;
+
+    try {
+      await updateDoc(doc(db, 'members', member.id), {
+        status: nextStatus,
+        cardStatus: nextCardStatus,
+        updatedAt: serverTimestamp(),
+      });
+
+      if (member.qrToken) {
+        await updateDoc(doc(db, 'card_verifications', member.qrToken), {
+          memberStatus: nextStatus,
+          cardStatus: nextCardStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const logId = `log-st-${Date.now()}`;
+      await setDoc(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: `STATUT_MEMBRE_${nextStatus.toUpperCase()}`,
+        targetType: 'membre',
+        targetId: member.id,
+        summary: `Changement de statut pour ${member.lastName} ${member.firstName} (${member.matricule || member.id}) -> ${nextStatus}.`,
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: member.region,
+        createdAt: serverTimestamp(),
+      });
+
+      setSelectedMember((prev) =>
+        prev && prev.id === member.id
+          ? { ...prev, status: nextStatus, cardStatus: nextCardStatus }
+          : prev,
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const header = [
+      'Matricule',
+      'Nom',
+      'Prénoms',
+      'CNI',
+      'Téléphone',
+      'Région',
+      'Section',
+      'Établissement',
+      'Fonction',
+      'Statut',
+      'Carte',
+    ];
+    const rows = filtered.map((m) => [
+      m.matricule || 'EN_ATTENTE',
+      m.lastName,
+      m.firstName,
+      m.cniNumber,
+      m.phone,
+      m.region,
+      m.section,
+      m.establishment,
+      m.functionTitle,
+      m.status,
+      m.cardStatus,
+    ]);
+    const csv = [header, ...rows]
+      .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `synapeci-membres-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+            Base nationale des membres
+          </h1>
+          <p className="text-sm text-slate-600 mt-0.5">
+            Registre centralisé des adhérents · {filtered.length} dossier(s) affiché(s)
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+        >
+          <Download className="w-4 h-4" />
+          Exporter CSV
+        </button>
+      </div>
+
+      {/* Filters Toolbar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+        <div className="relative flex-1 min-w-0">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Rechercher par nom, matricule SYN-CI, CNI ou établissement..."
+            className="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={regionFilter}
+            onChange={(e) => setRegionFilter(e.target.value)}
+            className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-700"
+          >
+            <option value="TOUTES">Toutes les régions</option>
+            {IVORY_COAST_REGIONS.map((r) => (
+              <option key={r.code} value={r.name}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            {(['TOUS', 'actif', 'en_attente', 'suspendu', 'radie'] as const).map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  statusFilter === st
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {st === 'TOUS'
+                  ? 'Tous'
+                  : st === 'en_attente'
+                  ? 'En attente'
+                  : st === 'actif'
+                  ? 'Actifs'
+                  : st === 'suspendu'
+                  ? 'Suspendus'
+                  : 'Radiés'}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Data Grid */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                <th className="py-3 px-4">Adhérent</th>
+                <th className="py-3 px-4">Matricule</th>
+                <th className="py-3 px-4">Région &amp; Section</th>
+                <th className="py-3 px-4">Établissement</th>
+                <th className="py-3 px-4">Statut</th>
+                <th className="py-3 px-4">Carte</th>
+                <th className="py-3 px-4 text-right">Dossier</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-500">
+                    Aucun membre ne correspond aux critères sélectionnés.
+                  </td>
+                </tr>
+              ) : (
+                filtered.map((m) => (
+                  <tr key={m.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-3">
+                        <img
+                          src={resolveAssetUrl(m.photoUrl)}
+                          alt={`${m.lastName} ${m.firstName}`}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-lg object-cover border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">
+                            {m.lastName} {m.firstName}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">{m.functionTitle}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono-tabular text-xs font-semibold text-slate-800 whitespace-nowrap">
+                      {m.matricule || 'Non attribué'}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="text-xs font-medium text-slate-800">{m.region}</div>
+                      <div className="text-xs text-slate-500">{m.section}</div>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-slate-700 max-w-[220px] truncate">
+                      {m.establishment}
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <MemberStatusText status={m.status} />
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <CardStatusText status={m.cardStatus} />
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMember(m)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-[#0E7C3A]/10 hover:bg-[#0E7C3A]/15 rounded-lg transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        Consulter
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Member Dossier Drawer / Modal */}
+      {selectedMember && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-4xl w-full p-6 shadow-2xl space-y-6 my-auto">
+            <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-200">
+              <div>
+                <div className="text-xs font-medium text-[#0E7C3A]">
+                  Dossier numérique unique · {selectedMember.matricule || 'En attente de matricule'}
+                </div>
+                <h2 className="text-xl font-bold text-slate-900 mt-0.5">
+                  {selectedMember.lastName} {selectedMember.firstName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMember(null)}
+                className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+              <div className="space-y-4 text-sm">
+                <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+                  <div>
+                    <div className="text-xs text-slate-500">N° CNI / Attestation</div>
+                    <div className="font-mono-tabular font-semibold text-slate-900">
+                      {selectedMember.cniNumber}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Date de naissance</div>
+                    <div className="font-mono-tabular text-slate-900">{selectedMember.dateOfBirth}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Téléphone</div>
+                    <div className="font-mono-tabular text-slate-900">{selectedMember.phone}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Email</div>
+                    <div className="text-slate-900 truncate">{selectedMember.email || '—'}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Catégorie</div>
+                    <div className="text-slate-900">{selectedMember.staffCategory}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Fonction</div>
+                    <div className="text-slate-900">{selectedMember.functionTitle}</div>
+                  </div>
+                  <div className="col-span-2">
+                    <div className="text-xs text-slate-500">Établissement &amp; Affectation</div>
+                    <div className="font-medium text-slate-900">
+                      {selectedMember.establishment} — {selectedMember.section} ({selectedMember.region})
+                    </div>
+                  </div>
+                </div>
+
+                {/* Administrative Actions */}
+                <div className="p-4 border border-slate-200 rounded-xl space-y-3">
+                  <div className="text-xs font-semibold text-slate-700">
+                    Actions administratives &amp; disciplinaires (traçabilité active)
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedMember.status !== 'actif' && (
+                      <button
+                        type="button"
+                        disabled={busyId === selectedMember.id}
+                        onClick={() => handleStatusChange(selectedMember, 'actif')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        Réactiver membre
+                      </button>
+                    )}
+                    {selectedMember.status === 'actif' && (
+                      <button
+                        type="button"
+                        disabled={busyId === selectedMember.id}
+                        onClick={() => handleStatusChange(selectedMember, 'suspendu')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-100 hover:bg-amber-200 rounded-lg"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        Suspendre (révoque carte)
+                      </button>
+                    )}
+                    {selectedMember.status !== 'radie' && (
+                      <button
+                        type="button"
+                        disabled={busyId === selectedMember.id}
+                        onClick={() => handleStatusChange(selectedMember, 'radie')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        Radier définitivement
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* 3D Card Preview */}
+              <div className="flex flex-col items-center">
+                <MemberCard3D
+                  data={{
+                    matricule: selectedMember.matricule,
+                    fullName: `${selectedMember.lastName} ${selectedMember.firstName}`,
+                    region: selectedMember.region,
+                    section: selectedMember.section,
+                    establishment: selectedMember.establishment,
+                    functionTitle: selectedMember.functionTitle,
+                    photoUrl: selectedMember.photoUrl,
+                    qrToken: selectedMember.qrToken,
+                    memberStatus: selectedMember.status,
+                    cardStatus: selectedMember.cardStatus,
+                    secretaryGeneral: settings?.secretaryGeneral,
+                    headquarters: settings?.headquarters,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

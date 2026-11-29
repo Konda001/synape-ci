@@ -1,0 +1,102 @@
+/**
+ * Phase 0 Security Test Suite — SYNAPE-CI DIGITAL
+ * Verifies that all "Dirty Dozen" adversarial payloads are rejected with PERMISSION_DENIED
+ * against the Firestore Security Rules in firestore.rules.
+ */
+export const DIRTY_DOZEN_CASES = [
+  {
+    id: 1,
+    name: 'Privilege Escalation on User Create',
+    collection: 'users',
+    operation: 'create',
+    payload: { role: 'super_admin', status: 'actif' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Email Spoofing (email_verified: false)',
+    collection: 'members',
+    operation: 'list',
+    auth: { email: 'knpremier1@gmail.com', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Shadow Field Injection on Member',
+    collection: 'members',
+    operation: 'create',
+    payload: { isVip: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Pre-Validation Card Forgery',
+    collection: 'members',
+    operation: 'create',
+    payload: { status: 'actif', cardStatus: 'distribuee' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Identity Spoofing on Member Create',
+    collection: 'members',
+    operation: 'create',
+    payload: { createdBy: 'spoofed_uid' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'ID Poisoning (1500 char doc ID)',
+    collection: 'members',
+    operation: 'create',
+    docId: 'a'.repeat(1500),
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'PII Leak via Unauthenticated Get',
+    collection: 'members',
+    operation: 'get',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Blanket List Scraping on Members',
+    collection: 'members',
+    operation: 'list',
+    auth: { uid: 'unauthorized_user', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Audit Log Tampering',
+    collection: 'audit_logs',
+    operation: 'delete',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Immutable Timestamp Forgery',
+    collection: 'members',
+    operation: 'create',
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Terminal State Bypass on Radie Member',
+    collection: 'members',
+    operation: 'update',
+    existingStatus: 'radie',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Public Card Verification Tampering',
+    collection: 'card_verifications',
+    operation: 'create',
+    auth: { uid: 'non_admin_user', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+];

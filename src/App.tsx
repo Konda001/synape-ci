@@ -1,0 +1,904 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CreditCard,
+  Globe,
+  LayoutGrid,
+  LogIn,
+  LogOut,
+  Mail,
+  Map,
+  Menu,
+  Phone,
+  QrCode,
+  Settings,
+  Shield,
+  TrendingUp,
+  UserPlus,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  OperationType,
+  testConnection,
+} from './lib/firebase';
+import { BOOTSTRAPPED_ADMIN_EMAIL } from './data/ivoryCoastRegions';
+import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
+import { seedNationalRegistry } from './lib/seedData';
+import {
+  AuditLog,
+  CotisationRecord,
+  MemberDossier,
+  NavSectionId,
+  PlatformSettings,
+  SiteShowcaseConfig,
+  SmsCampaign,
+  StructureUnit,
+  UserAccount,
+} from './types/synapeci';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { SynapeciCrest } from './components/ui/SynapeciCrest';
+import {
+  PlatformGatewayView,
+  PublicAdhesionView,
+  SiteSectionId,
+  SyndicatMissionsView,
+  VitrineHomeView,
+} from './components/ShowcaseSections';
+import { DashboardView } from './components/modules/DashboardView';
+import { MembersView } from './components/modules/MembersView';
+import { InscriptionsView } from './components/modules/InscriptionsView';
+import { CartesView } from './components/modules/CartesView';
+import { VerificationView } from './components/modules/VerificationView';
+import { StructuresView } from './components/modules/StructuresView';
+import { CotisationsView } from './components/modules/CotisationsView';
+import { StatistiquesView } from './components/modules/StatistiquesView';
+import { UtilisateursView } from './components/modules/UtilisateursView';
+import { ParametresView } from './components/modules/ParametresView';
+
+interface NavItem {
+  id: NavSectionId;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const SITE_NAV_ITEMS: { id: SiteSectionId; label: string }[] = [
+  { id: 'accueil', label: 'Accueil' },
+  { id: 'syndicat', label: 'Syndicat & Missions' },
+  { id: 'adhesion', label: 'Adhésion' },
+  { id: 'verification', label: 'Vérification QR' },
+  { id: 'plateforme', label: 'Plateforme Numérique' },
+];
+
+const NAV_ITEMS: NavItem[] = [
+  { id: 'dashboard', label: 'Tableau de bord', subtitle: 'Vue nationale', icon: LayoutGrid },
+  { id: 'membres', label: 'Membres', subtitle: 'Base nationale', icon: Users },
+  { id: 'inscriptions', label: 'Inscriptions', subtitle: 'Demandes et validations', icon: UserPlus },
+  { id: 'cartes', label: 'Cartes', subtitle: 'Création et impression', icon: CreditCard },
+  { id: 'verification', label: 'Vérification', subtitle: 'Contrôle QR Code', icon: QrCode },
+  { id: 'structures', label: 'Structures', subtitle: 'Régions et sections', icon: Map },
+  { id: 'cotisations', label: 'Cotisations', subtitle: 'Suivi financier', icon: Wallet },
+  { id: 'statistiques', label: 'Statistiques', subtitle: 'Rapports et analyses', icon: TrendingUp },
+  { id: 'utilisateurs', label: 'Utilisateurs', subtitle: 'Rôles et permissions', icon: Shield },
+  { id: 'parametres', label: 'Paramètres', subtitle: 'Configuration', icon: Settings },
+];
+
+function UnifiedPortalApp() {
+  const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [siteSection, setSiteSection] = useState<SiteSectionId>('accueil');
+  const [activeTab, setActiveTab] = useState<NavSectionId>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [members, setMembers] = useState<MemberDossier[]>([]);
+  const [structures, setStructures] = useState<StructureUnit[]>([]);
+  const [cotisations, setCotisations] = useState<CotisationRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [settings, setSettings] = useState<PlatformSettings | null>(null);
+  const [siteConfig, setSiteConfig] = useState<SiteShowcaseConfig | null>(null);
+  const [smsCampaigns, setSmsCampaigns] = useState<SmsCampaign[]>([]);
+  const [seeding, setSeeding] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncEpoch, setSyncEpoch] = useState(0);
+
+  // Public connection test + public national & showcase settings load (works before login)
+  useEffect(() => {
+    testConnection();
+    getDoc(doc(db, 'settings', 'national'))
+      .then((snap) => {
+        if (snap.exists()) {
+          setSettings(snap.data() as PlatformSettings);
+        }
+      })
+      .catch(() => undefined);
+    getDoc(doc(db, 'site_config', 'showcase'))
+      .then((snap) => {
+        if (snap.exists()) {
+          setSiteConfig(snap.data() as SiteShowcaseConfig);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // Auth listener & User profile synchronization (non-blocking)
+  useEffect(() => {
+    const failsafeTimer = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 3500);
+
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      window.clearTimeout(failsafeTimer);
+      setFirebaseUser(fbUser);
+      setSyncError(null);
+
+      if (!fbUser) {
+        setCurrentUser(null);
+        setMembers([]);
+        setStructures([]);
+        setCotisations([]);
+        setAuditLogs([]);
+        setUsers([]);
+        setSmsCampaigns([]);
+        setAuthReady(true);
+        return;
+      }
+
+      const isBootAdmin =
+        fbUser.email === BOOTSTRAPPED_ADMIN_EMAIL && fbUser.emailVerified;
+      const rawName = (fbUser.displayName || fbUser.email || 'Responsable SYNAPE-CI').trim();
+      const safeDisplayName =
+        rawName.length < 2 ? 'Responsable SYNAPE-CI' : rawName.slice(0, 120);
+
+      const fallbackAccount: UserAccount = {
+        uid: fbUser.uid,
+        email: (fbUser.email || 'membre@synape-ci.org').slice(0, 160),
+        displayName: safeDisplayName,
+        role: isBootAdmin ? 'super_admin' : 'verificateur',
+        assignedRegion: isBootAdmin ? 'National' : '',
+        assignedSection: '',
+        status: isBootAdmin ? 'actif' : 'en_attente',
+      };
+
+      setCurrentUser((prev) => (prev?.uid === fbUser.uid ? prev : fallbackAccount));
+      setAuthReady(true);
+
+      try {
+        const userRef = doc(db, 'users', fbUser.uid);
+        const snap = await getDoc(userRef);
+
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            ...fallbackAccount,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          setCurrentUser(fallbackAccount);
+        } else {
+          setCurrentUser(snap.data() as UserAccount);
+        }
+
+        // Auto-seed initial national data on first super-admin boot if settings/national doesn't exist
+        if (isBootAdmin) {
+          const cfgSnap = await getDoc(doc(db, 'settings', 'national'));
+          if (!cfgSnap.exists()) {
+            setSeeding(true);
+            try {
+              await seedNationalRegistry(fbUser.uid, safeDisplayName);
+            } finally {
+              setSeeding(false);
+            }
+          }
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        console.error('Synchronisation profil Firestore:', msg);
+        setSyncError(`Synchronisation Firestore interrompue : ${msg}`);
+      }
+    });
+
+    return () => {
+      window.clearTimeout(failsafeTimer);
+      unsub();
+    };
+  }, [syncEpoch]);
+
+  // Firestore real-time subscriptions (only when authenticated)
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !currentUser) return;
+
+    const isBootAdmin =
+      firebaseUser.email === BOOTSTRAPPED_ADMIN_EMAIL && firebaseUser.emailVerified;
+
+    const reportListenerError = (err: unknown, op: OperationType, path: string) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`Firestore ${op} (${path}):`, msg);
+      setSyncError(`Accès aux données (${path}) : ${msg}`);
+    };
+
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'national'),
+      (snap) => {
+        if (snap.exists()) setSettings(snap.data() as PlatformSettings);
+      },
+      (err) => reportListenerError(err, OperationType.GET, 'settings/national'),
+    );
+
+    const unsubSiteConfig = onSnapshot(
+      doc(db, 'site_config', 'showcase'),
+      (snap) => {
+        if (snap.exists()) setSiteConfig(snap.data() as SiteShowcaseConfig);
+      },
+      (err) => reportListenerError(err, OperationType.GET, 'site_config/showcase'),
+    );
+
+    const structuresQuery = isBootAdmin
+      ? collection(db, 'structures')
+      : query(
+          collection(db, 'structures'),
+          where('type', 'in', ['region', 'section', 'etablissement']),
+        );
+
+    const unsubStructures = onSnapshot(
+      structuresQuery,
+      (snap) => {
+        setStructures(snap.docs.map((d) => d.data() as StructureUnit));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'structures'),
+    );
+
+    const membersQuery = isBootAdmin
+      ? collection(db, 'members')
+      : query(collection(db, 'members'), where('createdBy', '==', firebaseUser.uid));
+
+    const unsubMembers = onSnapshot(
+      membersQuery,
+      (snap) => {
+        setMembers(snap.docs.map((d) => d.data() as MemberDossier));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'members'),
+    );
+
+    const cotQuery = isBootAdmin
+      ? collection(db, 'cotisations')
+      : query(collection(db, 'cotisations'), where('recordedBy', '==', firebaseUser.uid));
+
+    const unsubCot = onSnapshot(
+      cotQuery,
+      (snap) => {
+        setCotisations(snap.docs.map((d) => d.data() as CotisationRecord));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'cotisations'),
+    );
+
+    const auditQuery = isBootAdmin
+      ? collection(db, 'audit_logs')
+      : query(collection(db, 'audit_logs'), where('actorUid', '==', firebaseUser.uid));
+
+    const unsubAudit = onSnapshot(
+      auditQuery,
+      (snap) => {
+        setAuditLogs(snap.docs.map((d) => d.data() as AuditLog));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'audit_logs'),
+    );
+
+    const usersQuery = isBootAdmin
+      ? collection(db, 'users')
+      : query(collection(db, 'users'), where('uid', '==', firebaseUser.uid));
+
+    const unsubUsers = onSnapshot(
+      usersQuery,
+      (snap) => {
+        setUsers(snap.docs.map((d) => d.data() as UserAccount));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'users'),
+    );
+
+    const smsQuery = isBootAdmin
+      ? collection(db, 'sms_campaigns')
+      : query(collection(db, 'sms_campaigns'), where('senderUid', '==', firebaseUser.uid));
+
+    const unsubSms = onSnapshot(
+      smsQuery,
+      (snap) => {
+        setSmsCampaigns(snap.docs.map((d) => d.data() as SmsCampaign));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'sms_campaigns'),
+    );
+
+    return () => {
+      unsubSettings();
+      unsubSiteConfig();
+      unsubStructures();
+      unsubMembers();
+      unsubCot();
+      unsubAudit();
+      unsubUsers();
+      unsubSms();
+    };
+  }, [authReady, firebaseUser?.uid, currentUser?.uid, syncEpoch]);
+
+  const navigateSite = (section: SiteSectionId) => {
+    setSiteSection(section);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openPlatformModule = (moduleId: NavSectionId) => {
+    setActiveTab(moduleId);
+    setSiteSection('plateforme');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSignIn = async (targetSectionAfterSignIn?: SiteSectionId) => {
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      if (targetSectionAfterSignIn) {
+        setSiteSection(targetSectionAfterSignIn);
+      }
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : 'Impossible de finaliser la connexion Google.';
+      if (msg.includes('unauthorized-domain')) {
+        setAuthError(
+          `Le domaine actuel (${window.location.hostname}) n'est pas encore autorisé dans Firebase Authentication. Ajoutez-le dans Firebase Console > Authentication > Settings > Authorized domains.`,
+        );
+      } else if (msg.includes('popup-blocked')) {
+        setAuthError(
+          'La fenêtre de connexion Google a été bloquée par le navigateur. Autorisez les popups pour ce site puis réessayez.',
+        );
+      } else if (
+        msg.includes('popup-closed-by-user') ||
+        msg.includes('cancelled-popup-request')
+      ) {
+        setAuthError(
+          'Connexion annulée. Cliquez à nouveau sur Espace Syndical pour vous authentifier.',
+        );
+      } else {
+        setAuthError(msg);
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setSyncError(null);
+    await signOut(auth);
+  };
+
+  const handleManualSeed = async () => {
+    if (!firebaseUser || !currentUser) return;
+    setSeeding(true);
+    setSyncError(null);
+    try {
+      await seedNationalRegistry(firebaseUser.uid, currentUser.displayName);
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F8FAF9] flex items-center justify-center">
+        <div className="text-sm font-medium text-slate-600">
+          Initialisation de SYNAPE-CI DIGITAL...
+        </div>
+      </div>
+    );
+  }
+
+  const isAdmin =
+    Boolean(firebaseUser) &&
+    (currentUser?.role === 'super_admin' ||
+      currentUser?.role === 'admin_national' ||
+      currentUser?.role === 'secretaire_general' ||
+      firebaseUser?.email === BOOTSTRAPPED_ADMIN_EMAIL);
+
+  const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+
+  return (
+    <div className="min-h-screen bg-[#F8FAF9] flex flex-col">
+      {/* Persistent 3-Zone Top Website Navigation */}
+      <header className="no-print sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 py-3">
+        <div className="max-w-[1380px] mx-auto flex items-center justify-between gap-4">
+          {/* Zone 1: Brand */}
+          <button
+            type="button"
+            onClick={() => navigateSite('accueil')}
+            className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-[#111827] whitespace-nowrap shrink-0"
+          >
+            <SynapeciCrest className="w-9 h-9 shrink-0" />
+            <span>SYNAPE-CI</span>
+          </button>
+
+          {/* Zone 2: 5 Unified Site Links */}
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600">
+            {SITE_NAV_ITEMS.map((item) => {
+              const active = siteSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateSite(item.id)}
+                  className={`transition-colors whitespace-nowrap shrink-0 pb-0.5 ${
+                    active
+                      ? 'text-[#0E7C3A] font-semibold border-b-2 border-[#0E7C3A]'
+                      : 'hover:text-[#111827]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Single Primary Action + Mobile Toggle */}
+          <div className="flex items-center gap-2 shrink-0">
+            {!firebaseUser ? (
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => handleSignIn('plateforme')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogIn className="w-4 h-4" />
+                {signingIn ? 'Connexion...' : 'Espace Syndical'}
+              </button>
+            ) : siteSection !== 'plateforme' ? (
+              <button
+                type="button"
+                onClick={() => openPlatformModule('dashboard')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LayoutGrid className="w-4 h-4 text-[#F97316]" />
+                Mon Espace
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-4 h-4" />
+                Déconnexion
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 text-slate-700 hover:bg-slate-100 rounded-lg"
+              aria-label="Ouvrir la navigation"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Unified Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="no-print fixed inset-0 z-50 lg:hidden flex justify-end">
+          <div
+            className="fixed inset-0 bg-slate-900/40"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-[290px] max-w-[85vw] bg-white h-full flex flex-col z-10 shadow-2xl">
+            <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <SynapeciCrest className="w-8 h-8" />
+                <span className="text-sm font-bold text-[#111827]">SYNAPE-CI DIGITAL</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-5">
+              <div className="space-y-1">
+                <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  Portail &amp; Services
+                </div>
+                {SITE_NAV_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateSite(item.id)}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                      siteSection === item.id
+                        ? 'bg-emerald-50 text-[#095E2B] font-semibold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {firebaseUser && (
+                <div className="space-y-1 pt-3 border-t border-slate-200">
+                  <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Modules Plateforme
+                  </div>
+                  {NAV_ITEMS.map((item) => {
+                    const Icon = item.icon;
+                    const active = siteSection === 'plateforme' && activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => openPlatformModule(item.id)}
+                        className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-2.5 text-xs ${
+                          active
+                            ? 'bg-emerald-50 text-[#095E2B] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            active ? 'text-[#0E7C3A]' : 'text-[#DF5200]'
+                          }`}
+                        />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {firebaseUser && (
+              <div className="p-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Déconnexion
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Page Container */}
+      <div className="flex-1 w-full max-w-[1380px] mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {authError && siteSection !== 'plateforme' && (
+          <div className="no-print mb-5 p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+            {authError}
+          </div>
+        )}
+
+        {siteSection === 'accueil' && (
+          <VitrineHomeView
+            settings={settings}
+            siteConfig={siteConfig}
+            members={members}
+            structures={structures}
+            isAuthenticated={Boolean(firebaseUser)}
+            onNavigateSite={navigateSite}
+            onOpenPlatformModule={openPlatformModule}
+          />
+        )}
+
+        {siteSection === 'syndicat' && (
+          <SyndicatMissionsView
+            settings={settings}
+            siteConfig={siteConfig}
+            structures={structures}
+            onNavigateSite={navigateSite}
+          />
+        )}
+
+        {siteSection === 'adhesion' && (
+          <PublicAdhesionView
+            members={members}
+            currentUser={currentUser}
+            settings={settings}
+            signingIn={signingIn}
+            onSignIn={() => handleSignIn('adhesion')}
+            onNavigateSite={navigateSite}
+            onOpenPlatformModule={openPlatformModule}
+          />
+        )}
+
+        {siteSection === 'verification' && <VerificationView />}
+
+        {siteSection === 'plateforme' && !firebaseUser && (
+          <PlatformGatewayView
+            onSignIn={() => handleSignIn('plateforme')}
+            signingIn={signingIn}
+            authError={authError}
+          />
+        )}
+
+        {siteSection === 'plateforme' && firebaseUser && (
+          <div className="flex flex-col lg:flex-row gap-6 items-start">
+            {/* Integrated 10-Module Sidebar (Desktop) */}
+            <aside className="no-print hidden lg:flex lg:flex-col lg:w-[260px] bg-white border border-slate-200 rounded-2xl shrink-0 overflow-hidden">
+              <div className="px-4 py-3.5 border-b border-slate-200">
+                <div className="text-xs font-bold text-[#111827] tracking-tight">
+                  SYNAPE-CI DIGITAL
+                </div>
+                <div className="text-[11px] font-medium text-[#0E7C3A]">
+                  Console syndicale unifiée
+                </div>
+              </div>
+
+              <nav className="p-2.5 space-y-1">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`w-full text-left px-3 py-2 rounded-xl flex items-center gap-3 transition-colors ${
+                        active
+                          ? 'bg-emerald-50 text-[#095E2B]'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          active ? 'text-[#0E7C3A]' : 'text-[#DF5200]/85'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold leading-tight truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 leading-tight mt-0.5 truncate">
+                          {item.subtitle}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 truncate">
+                    {currentUser?.displayName || firebaseUser.displayName}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">
+                    {currentUser?.role === 'super_admin'
+                      ? 'Super Admin National'
+                      : currentUser?.role === 'secretaire_general'
+                        ? 'Secrétaire Général National'
+                        : currentUser?.role === 'admin_national'
+                          ? 'Admin National'
+                          : currentUser?.role || 'Vérificateur'}{' '}
+                    · {currentUser?.assignedRegion || 'National'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Déconnexion
+                </button>
+              </div>
+            </aside>
+
+            {/* Mobile/Tablet Quick Module Strip */}
+            <div className="no-print lg:hidden w-full overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5 min-w-max">
+                {NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border whitespace-nowrap ${
+                        active
+                          ? 'bg-[#0E7C3A] text-white border-[#0E7C3A]'
+                          : 'bg-white text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Active Module View */}
+            <main className="flex-1 min-w-0 w-full space-y-4">
+              <div className="no-print bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+                <div className="text-xs sm:text-sm text-slate-500 truncate">
+                  Plateforme Numérique <span className="mx-1.5">/</span>{' '}
+                  <span className="font-semibold text-slate-900">{activeNav.label}</span>
+                  <span className="hidden sm:inline text-slate-400"> · {activeNav.subtitle}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('verification')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  Contrôle QR
+                </button>
+              </div>
+
+              {syncError && (
+                <div className="no-print p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-3">
+                  <span>{syncError}</span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSyncError(null);
+                        setSyncEpoch((e) => e + 1);
+                      }}
+                      className="px-3 py-1 font-semibold bg-[#0E7C3A] text-white rounded-md hover:bg-[#095E2B]"
+                    >
+                      Réessayer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSyncError(null)}
+                      className="px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-100 rounded-md"
+                    >
+                      Masquer
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  members={members}
+                  structures={structures}
+                  cotisations={cotisations}
+                  auditLogs={auditLogs}
+                  settings={settings}
+                  onNavigate={setActiveTab}
+                  onSeedDatabase={handleManualSeed}
+                  isAdmin={isAdmin}
+                  seeding={seeding}
+                />
+              )}
+              {activeTab === 'membres' && (
+                <MembersView
+                  members={members}
+                  currentUser={currentUser}
+                  settings={settings}
+                />
+              )}
+              {activeTab === 'inscriptions' && (
+                <InscriptionsView
+                  members={members}
+                  currentUser={currentUser}
+                  settings={settings}
+                />
+              )}
+              {activeTab === 'cartes' && (
+                <CartesView
+                  members={members}
+                  currentUser={currentUser}
+                  settings={settings}
+                />
+              )}
+              {activeTab === 'verification' && <VerificationView />}
+              {activeTab === 'structures' && (
+                <StructuresView
+                  structures={structures}
+                  members={members}
+                  currentUser={currentUser}
+                />
+              )}
+              {activeTab === 'cotisations' && (
+                <CotisationsView
+                  cotisations={cotisations}
+                  members={members}
+                  settings={settings}
+                  currentUser={currentUser}
+                />
+              )}
+              {activeTab === 'statistiques' && (
+                <StatistiquesView members={members} cotisations={cotisations} />
+              )}
+              {activeTab === 'utilisateurs' && (
+                <UtilisateursView
+                  users={users}
+                  auditLogs={auditLogs}
+                  currentUser={currentUser}
+                />
+              )}
+              {activeTab === 'parametres' && (
+                <ParametresView
+                  settings={settings}
+                  siteConfig={siteConfig}
+                  members={members}
+                  smsCampaigns={smsCampaigns}
+                  currentUser={currentUser}
+                />
+              )}
+            </main>
+          </div>
+        )}
+      </div>
+
+      {/* Institutional Website Footer */}
+      <footer className="no-print border-t border-slate-200 bg-white mt-auto px-4 sm:px-6 py-6 text-xs text-slate-600">
+        <div className="max-w-[1380px] mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <SynapeciCrest className="w-8 h-8 shrink-0" />
+            <div>
+              <div className="font-bold text-[#111827]">
+                SYNAPE-CI — Syndicat National des Acteurs du Privé de l&apos;Éducation de Côte d&apos;Ivoire
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {SYNAPECI_INSTITUTIONAL_CONTACT.motto} · Siège :{' '}
+                {settings?.headquarters || SYNAPECI_INSTITUTIONAL_CONTACT.headquarters}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-mono-tabular">
+              <Phone className="w-3.5 h-3.5 text-[#0E7C3A]" />
+              {siteConfig?.contactPhone || SYNAPECI_INSTITUTIONAL_CONTACT.phone}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-[#DF5200]" />
+              {siteConfig?.contactEmail || SYNAPECI_INSTITUTIONAL_CONTACT.email}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-[#0E7C3A]" />
+              {siteConfig?.contactWebsite || SYNAPECI_INSTITUTIONAL_CONTACT.website}
+            </span>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <UnifiedPortalApp />
+    </ErrorBoundary>
+  );
+}

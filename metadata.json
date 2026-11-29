@@ -1,0 +1,6 @@
+{
+  "name": "SYNAPE-CI DIGITAL",
+  "description": "Plateforme nationale d'identification numérique et de gestion des membres du SYNAPE-CI (Syndicat National des Acteurs du Privé de l'Éducation de Côte d'Ivoire).",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,51 @@
+image: node:22-alpine
+
+stages:
+  - validate
+  - build
+  - deploy
+
+cache:
+  key:
+    files:
+      - package.json
+  paths:
+    - node_modules/
+    - .npm/
+
+variables:
+  npm_config_cache: "$CI_PROJECT_DIR/.npm"
+
+before_script:
+  - npm install --prefer-offline --no-audit
+
+validate:typecheck_and_rules:
+  stage: validate
+  script:
+    - npm run lint
+    - npm run lint:rules
+
+build:production:
+  stage: build
+  script:
+    - npm run build
+  artifacts:
+    paths:
+      - dist/
+    expire_in: 1 week
+
+pages:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - VITE_BASE_PATH="/${CI_PROJECT_NAME}/" npm run build
+    - rm -rf .public
+    - mkdir -p .public
+    - cp -r dist/. .public/
+    - cp .public/index.html .public/404.html
+    - rm -rf public
+    - mv .public public
+  artifacts:
+    paths:
+      - public/

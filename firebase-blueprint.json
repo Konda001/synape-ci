@@ -1,0 +1,840 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Compte utilisateur administratif ou syndical avec rôle et périmètre territorial.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin",
+            "admin_national",
+            "secretaire_general",
+            "responsable_regional",
+            "responsable_section",
+            "operateur_cartes",
+            "verificateur"
+          ]
+        },
+        "assignedRegion": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "assignedSection": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["actif", "en_attente", "suspendu"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "role",
+        "assignedRegion",
+        "assignedSection",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemberDossier": {
+      "title": "MemberDossier",
+      "description": "Dossier numérique unique d'un membre du SYNAPE-CI.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricule": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "firstName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "lastName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["M", "F"]
+        },
+        "dateOfBirth": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "cniNumber": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "establishment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "functionTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "staffCategory": {
+          "type": "string",
+          "enum": [
+            "Enseignant du secondaire",
+            "Instituteur / Primaire",
+            "Educateur / Préscolaire",
+            "Directeur / Fondateur",
+            "Personnel administratif"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["en_attente", "actif", "suspendu", "radie", "rejete"]
+        },
+        "cardStatus": {
+          "type": "string",
+          "enum": ["non_emise", "a_produire", "produite", "distribuee", "revoquee"]
+        },
+        "qrToken": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorizedUids": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "matricule",
+        "firstName",
+        "lastName",
+        "gender",
+        "dateOfBirth",
+        "cniNumber",
+        "phone",
+        "email",
+        "photoUrl",
+        "region",
+        "department",
+        "section",
+        "establishment",
+        "functionTitle",
+        "staffCategory",
+        "status",
+        "cardStatus",
+        "qrToken",
+        "createdBy",
+        "authorizedUids",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CardVerification": {
+      "title": "CardVerification",
+      "description": "Index public sans PII permettant le contrôle instantané des cartes via QR Code.",
+      "type": "object",
+      "properties": {
+        "qrToken": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricule": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "establishment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "functionTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "memberStatus": {
+          "type": "string",
+          "enum": ["en_attente", "actif", "suspendu", "radie", "rejete"]
+        },
+        "cardStatus": {
+          "type": "string",
+          "enum": ["non_emise", "a_produire", "produite", "distribuee", "revoquee"]
+        },
+        "issuedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "qrToken",
+        "matricule",
+        "fullName",
+        "region",
+        "section",
+        "establishment",
+        "functionTitle",
+        "photoUrl",
+        "memberStatus",
+        "cardStatus",
+        "issuedAt",
+        "expiresAt",
+        "updatedAt"
+      ]
+    },
+    "StructureUnit": {
+      "title": "StructureUnit",
+      "description": "Structure territoriale (Région, Section, Établissement) du SYNAPE-CI.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["region", "section", "etablissement"]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "delegateName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "delegateContact": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "name",
+        "code",
+        "region",
+        "department",
+        "delegateName",
+        "delegateContact",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CotisationRecord": {
+      "title": "CotisationRecord",
+      "description": "Enregistrement de cotisation syndicale d'un membre.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberMatricule": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "period": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "amountFcfa": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Orange Money", "MTN MoMo", "Wave", "Virement", "Espèces Section"]
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["paye", "partiel", "en_retard"]
+        },
+        "recordedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorizedUids": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "memberId",
+        "memberMatricule",
+        "memberName",
+        "region",
+        "section",
+        "period",
+        "amountFcfa",
+        "paymentMethod",
+        "reference",
+        "status",
+        "recordedBy",
+        "authorizedUids",
+        "createdAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Journal immuable de traçabilité des opérations critiques.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["membre", "carte", "structure", "cotisation", "utilisateur", "parametre", "site", "communication"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "actorRole": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "targetType",
+        "targetId",
+        "summary",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "region",
+        "createdAt"
+      ]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Paramètres nationaux de la plateforme SYNAPE-CI DIGITAL.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "unionName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "acronym": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "headquarters": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "secretaryGeneral": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "matriculePrefix": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20
+        },
+        "cardValidityYears": {
+          "type": "number"
+        },
+        "annualDuesFcfa": {
+          "type": "number"
+        },
+        "cotisationsEnabled": {
+          "type": "boolean"
+        },
+        "strictDuplicateCheck": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "unionName",
+        "acronym",
+        "headquarters",
+        "secretaryGeneral",
+        "matriculePrefix",
+        "cardValidityYears",
+        "annualDuesFcfa",
+        "cotisationsEnabled",
+        "strictDuplicateCheck",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "SiteShowcaseConfig": {
+      "title": "SiteShowcaseConfig",
+      "description": "Contenu éditorial et zones images du site vitrine SYNAPE-CI géré par le Secrétaire Général National.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "heroTitle": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 180
+        },
+        "heroSubtitle": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 400
+        },
+        "heroBannerUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "heroBannerCaption": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "galleryTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "gallerySubtitle": {
+          "type": "string",
+          "maxLength": 260
+        },
+        "galleryImage1Url": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "galleryImage1Title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "galleryImage1Caption": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "galleryImage2Url": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "galleryImage2Title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "galleryImage2Caption": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "galleryImage3Url": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "galleryImage3Title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "galleryImage3Caption": {
+          "type": "string",
+          "maxLength": 220
+        },
+        "announcementText": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "contactPhone": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "contactEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "contactWebsite": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "heroTitle",
+        "heroSubtitle",
+        "heroBannerUrl",
+        "heroBannerCaption",
+        "galleryTitle",
+        "gallerySubtitle",
+        "galleryImage1Url",
+        "galleryImage1Title",
+        "galleryImage1Caption",
+        "galleryImage2Url",
+        "galleryImage2Title",
+        "galleryImage2Caption",
+        "galleryImage3Url",
+        "galleryImage3Title",
+        "galleryImage3Caption",
+        "announcementText",
+        "contactPhone",
+        "contactEmail",
+        "contactWebsite",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "SmsCampaign": {
+      "title": "SmsCampaign",
+      "description": "Campagne SMS envoyée aux membres par le Secrétaire Général National.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 480
+        },
+        "audienceScope": {
+          "type": "string",
+          "enum": ["tous", "actifs", "region"]
+        },
+        "targetRegion": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "recipientCount": {
+          "type": "number"
+        },
+        "recipientPhonesPreview": {
+          "type": "array"
+        },
+        "deliveryChannel": {
+          "type": "string",
+          "enum": ["sms_passerelle", "sms_appareil"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["envoye", "prepare"]
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "message",
+        "audienceScope",
+        "targetRegion",
+        "recipientCount",
+        "recipientPhonesPreview",
+        "deliveryChannel",
+        "status",
+        "senderUid",
+        "senderName",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Comptes utilisateurs et autorisations territoriales."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberDossier" },
+      "description": "Registre national centralisé des adhérents SYNAPE-CI."
+    },
+    "/card_verifications/{qrToken}": {
+      "schema": { "$ref": "#/entities/CardVerification" },
+      "description": "Registre public sans PII pour vérification instantanée des QR Codes."
+    },
+    "/structures/{structureId}": {
+      "schema": { "$ref": "#/entities/StructureUnit" },
+      "description": "Hiérarchie territoriale des régions, sections et établissements."
+    },
+    "/cotisations/{cotisationId}": {
+      "schema": { "$ref": "#/entities/CotisationRecord" },
+      "description": "Suivi financier des cotisations syndicales."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Journal immuable d'audit et de traçabilité."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Configuration nationale SYNAPE-CI DIGITAL."
+    },
+    "/site_config/{configId}": {
+      "schema": { "$ref": "#/entities/SiteShowcaseConfig" },
+      "description": "Configuration éditoriale et galerie d'images du site vitrine."
+    },
+    "/sms_campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/SmsCampaign" },
+      "description": "Historique et diffusion des campagnes SMS aux membres."
+    }
+  }
+}
