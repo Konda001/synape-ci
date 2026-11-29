@@ -3,6 +3,7 @@ import { CheckCircle2, CreditCard, Printer, ShieldOff } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import { canRevokeCards, scopeMembersForUser } from '../../lib/rbac';
 import { CardStatus, MemberDossier, PlatformSettings, UserAccount } from '../../types/synapeci';
 import {
   CardTemplateId,
@@ -17,12 +18,22 @@ interface CartesViewProps {
   members: MemberDossier[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  firebaseEmail?: string | null;
 }
 
-export const CartesView: React.FC<CartesViewProps> = ({ members, currentUser, settings }) => {
+export const CartesView: React.FC<CartesViewProps> = ({
+  members,
+  currentUser,
+  settings,
+  firebaseEmail,
+}) => {
+  const allowRevoke = canRevokeCards(currentUser, firebaseEmail);
   const validatedMembers = useMemo(
-    () => members.filter((m) => m.status !== 'en_attente' && m.status !== 'rejete' && m.matricule),
-    [members],
+    () =>
+      scopeMembersForUser(members, currentUser, firebaseEmail).filter(
+        (m) => m.status !== 'en_attente' && m.status !== 'rejete' && m.matricule,
+      ),
+    [members, currentUser, firebaseEmail],
   );
 
   const [selectedId, setSelectedId] = useState<string>(validatedMembers[0]?.id || '');
@@ -212,7 +223,7 @@ export const CartesView: React.FC<CartesViewProps> = ({ members, currentUser, se
                       Confirmer remise au membre
                     </button>
                   )}
-                  {selectedMember.cardStatus !== 'revoquee' && (
+                  {allowRevoke && selectedMember.cardStatus !== 'revoquee' && (
                     <button
                       type="button"
                       disabled={busyId === selectedMember.id}

@@ -30,7 +30,8 @@
             "responsable_regional",
             "responsable_section",
             "operateur_cartes",
-            "verificateur"
+            "verificateur",
+            "membre"
           ]
         },
         "assignedRegion": {

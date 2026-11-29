@@ -3,6 +3,11 @@ import { Plus, Wallet } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import {
+  canRecordCotisations,
+  scopeCotisationsForUser,
+  scopeMembersForUser,
+} from '../../lib/rbac';
+import {
   CotisationRecord,
   MemberDossier,
   PlatformSettings,
@@ -14,6 +19,7 @@ interface CotisationsViewProps {
   members: MemberDossier[];
   settings: PlatformSettings | null;
   currentUser: UserAccount | null;
+  firebaseEmail?: string | null;
 }
 
 export const CotisationsView: React.FC<CotisationsViewProps> = ({
@@ -21,6 +27,7 @@ export const CotisationsView: React.FC<CotisationsViewProps> = ({
   members,
   settings,
   currentUser,
+  firebaseEmail,
 }) => {
   const [showForm, setShowForm] = useState(false);
   const [memberId, setMemberId] = useState('');
@@ -31,13 +38,21 @@ export const CotisationsView: React.FC<CotisationsViewProps> = ({
   const [reference, setReference] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const allowRecord = canRecordCotisations(currentUser, firebaseEmail);
+  const scopedCotisations = useMemo(
+    () => scopeCotisationsForUser(cotisations, currentUser, firebaseEmail),
+    [cotisations, currentUser, firebaseEmail],
+  );
   const activeMembers = useMemo(
-    () => members.filter((m) => m.status === 'actif' && m.matricule),
-    [members],
+    () =>
+      scopeMembersForUser(members, currentUser, firebaseEmail).filter(
+        (m) => m.status === 'actif' && m.matricule,
+      ),
+    [members, currentUser, firebaseEmail],
   );
 
-  const totalCollected = cotisations.reduce((sum, c) => sum + c.amountFcfa, 0);
-  const paidCount = cotisations.filter((c) => c.status === 'paye').length;
+  const totalCollected = scopedCotisations.reduce((sum, c) => sum + c.amountFcfa, 0);
+  const paidCount = scopedCotisations.filter((c) => c.status === 'paye').length;
 
   const handleRecord = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,15 +135,17 @@ export const CotisationsView: React.FC<CotisationsViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowForm((v) => !v)}
-          disabled={activeMembers.length === 0}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-50 rounded-lg self-start whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          Enregistrer un règlement
-        </button>
+        {allowRecord && (
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            disabled={activeMembers.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-50 rounded-lg self-start whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            Enregistrer un règlement
+          </button>
+        )}
       </div>
 
       {/* Totals Strip */}
@@ -142,7 +159,7 @@ export const CotisationsView: React.FC<CotisationsViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs text-slate-500">Cotisations soldées</div>
           <div className="text-2xl font-bold text-[#0E7C3A] font-mono-tabular mt-1">
-            {paidCount} / {cotisations.length}
+            {paidCount} / {scopedCotisations.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -258,7 +275,7 @@ export const CotisationsView: React.FC<CotisationsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {cotisations.map((c) => (
+              {scopedCotisations.map((c) => (
                 <tr key={c.id} className="hover:bg-slate-50/70">
                   <td className="py-3 px-4 font-mono-tabular text-xs font-semibold text-slate-900">
                     {c.memberMatricule}

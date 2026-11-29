@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { Building2, Map, Plus } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import {
+  canCreateStructures,
+  scopeMembersForUser,
+  scopeStructuresForUser,
+} from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import { MemberDossier, StructureUnit, UserAccount } from '../../types/synapeci';
 
@@ -9,25 +14,36 @@ interface StructuresViewProps {
   structures: StructureUnit[];
   members: MemberDossier[];
   currentUser: UserAccount | null;
+  firebaseEmail?: string | null;
 }
 
 export const StructuresView: React.FC<StructuresViewProps> = ({
   structures,
   members,
   currentUser,
+  firebaseEmail,
 }) => {
+  const isRegionLocked =
+    currentUser?.role === 'responsable_regional' || currentUser?.role === 'responsable_section';
+  const allowCreate = canCreateStructures(currentUser, firebaseEmail);
   const [filterType, setFilterType] = useState<'tous' | 'region' | 'section' | 'etablissement'>('tous');
   const [showForm, setShowForm] = useState(false);
   const [type, setType] = useState<'region' | 'section' | 'etablissement'>('section');
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
-  const [region, setRegion] = useState(IVORY_COAST_REGIONS[0].name);
+  const [region, setRegion] = useState(
+    isRegionLocked && currentUser?.assignedRegion
+      ? currentUser.assignedRegion
+      : IVORY_COAST_REGIONS[0].name,
+  );
   const [department, setDepartment] = useState('');
   const [delegateName, setDelegateName] = useState('');
   const [delegateContact, setDelegateContact] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const visible = structures.filter((s) => (filterType === 'tous' ? true : s.type === filterType));
+  const scopedStructures = scopeStructuresForUser(structures, currentUser, firebaseEmail);
+  const scopedMembers = scopeMembersForUser(members, currentUser, firebaseEmail);
+  const visible = scopedStructures.filter((s) => (filterType === 'tous' ? true : s.type === filterType));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,6 +63,7 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
         delegateName: delegateName.trim(),
         delegateContact: delegateContact.trim(),
         createdBy: currentUser.uid,
+        authorizedUids: [currentUser.uid],
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -88,14 +105,16 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowForm((v) => !v)}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-lg whitespace-nowrap self-start"
-        >
-          <Plus className="w-4 h-4" />
-          Nouvelle structure
-        </button>
+        {allowCreate && (
+          <button
+            type="button"
+            onClick={() => setShowForm((v) => !v)}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-lg whitespace-nowrap self-start"
+          >
+            <Plus className="w-4 h-4" />
+            Nouvelle structure
+          </button>
+        )}
       </div>
 
       {showForm && (
@@ -140,9 +159,10 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
               Région de rattachement *
             </label>
             <select
+              disabled={isRegionLocked}
               value={region}
               onChange={(e) => setRegion(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
             >
               {IVORY_COAST_REGIONS.map((r) => (
                 <option key={r.code} value={r.name}>
@@ -214,7 +234,7 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         {visible.map((s) => {
-          const linkedCount = members.filter(
+          const linkedCount = scopedMembers.filter(
             (m) => m.region === s.region && (s.type === 'region' || m.section === s.name || m.establishment === s.name),
           ).length;
 

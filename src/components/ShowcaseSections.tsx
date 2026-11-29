@@ -1033,7 +1033,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         ),
         actorUid: actor.uid,
         actorName: safeActorName.length >= 2 ? safeActorName : 'Membre SYNAPE-CI',
-        actorRole: actor.role || 'verificateur',
+        actorRole: actor.role || 'membre',
         region: region.slice(0, 80),
         createdAt: serverTimestamp(),
       });

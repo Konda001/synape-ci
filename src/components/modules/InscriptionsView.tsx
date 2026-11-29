@@ -3,6 +3,11 @@ import { AlertTriangle, CheckCircle2, FileCheck2, UserPlus, XCircle } from 'luci
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import {
+  canEnrollMembers,
+  canValidateDossiers,
+  scopeMembersForUser,
+} from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import { MemberDossier, PlatformSettings, StaffCategory, UserAccount } from '../../types/synapeci';
 
@@ -10,13 +15,25 @@ interface InscriptionsViewProps {
   members: MemberDossier[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  firebaseEmail?: string | null;
 }
 
 export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   members,
   currentUser,
   settings,
+  firebaseEmail,
 }) => {
+  const isRegionLocked =
+    currentUser?.role === 'responsable_regional' || currentUser?.role === 'responsable_section';
+  const isSectionLocked = currentUser?.role === 'responsable_section';
+  const defaultRegion =
+    isRegionLocked && currentUser?.assignedRegion
+      ? currentUser.assignedRegion
+      : IVORY_COAST_REGIONS[0].name;
+  const defaultRegionMeta =
+    IVORY_COAST_REGIONS.find((r) => r.name === defaultRegion) || IVORY_COAST_REGIONS[0];
+
   const [subTab, setSubTab] = useState<'queue' | 'new'>('queue');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -25,9 +42,13 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const [cniNumber, setCniNumber] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [region, setRegion] = useState(IVORY_COAST_REGIONS[0].name);
-  const [department, setDepartment] = useState(IVORY_COAST_REGIONS[0].departments[0]);
-  const [section, setSection] = useState(IVORY_COAST_REGIONS[0].sections[0]);
+  const [region, setRegion] = useState(defaultRegion);
+  const [department, setDepartment] = useState(defaultRegionMeta.departments[0]);
+  const [section, setSection] = useState(
+    isSectionLocked && currentUser?.assignedSection
+      ? currentUser.assignedSection
+      : defaultRegionMeta.sections[0],
+  );
   const [establishment, setEstablishment] = useState('');
   const [functionTitle, setFunctionTitle] = useState('');
   const [staffCategory, setStaffCategory] = useState<StaffCategory>('Enseignant du secondaire');
@@ -54,9 +75,16 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     );
   }, [members, cniNumber, phone, email]);
 
+  const scopedMembers = useMemo(
+    () => scopeMembersForUser(members, currentUser, firebaseEmail),
+    [members, currentUser, firebaseEmail],
+  );
+  const allowValidate = canValidateDossiers(currentUser, firebaseEmail);
+  const allowEnroll = canEnrollMembers(currentUser, firebaseEmail);
+
   const pendingQueue = useMemo(
-    () => members.filter((m) => m.status === 'en_attente'),
-    [members],
+    () => scopedMembers.filter((m) => m.status === 'en_attente'),
+    [scopedMembers],
   );
 
   const handleRegionChange = (nextReg: string) => {
@@ -263,16 +291,18 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
           >
             File de validation ({pendingQueue.length})
           </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('new')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              subTab === 'new' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-            }`}
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            Nouvelle demande
-          </button>
+          {allowEnroll && (
+            <button
+              type="button"
+              onClick={() => setSubTab('new')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                subTab === 'new' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              Nouvelle demande
+            </button>
+          )}
         </div>
       </div>
 
@@ -338,26 +368,32 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={processingId === m.id}
-                    onClick={() => handleReject(m)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg transition-colors"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Rejeter
-                  </button>
-                  <button
-                    type="button"
-                    disabled={processingId === m.id}
-                    onClick={() => handleValidate(m)}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    {processingId === m.id ? 'Validation...' : 'Valider & attribuer matricule'}
-                  </button>
-                </div>
+                {allowValidate ? (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={processingId === m.id}
+                      onClick={() => handleReject(m)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg transition-colors"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Rejeter
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processingId === m.id}
+                      onClick={() => handleValidate(m)}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {processingId === m.id ? 'Validation...' : 'Valider & attribuer matricule'}
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-xs font-medium text-amber-700 shrink-0">
+                    Validation par Délégué Régional / Bureau National requise
+                  </span>
+                )}
               </div>
             ))
           )}
@@ -465,9 +501,10 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 Région / District *
               </label>
               <select
+                disabled={isRegionLocked}
                 value={region}
                 onChange={(e) => handleRegionChange(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
               >
                 {IVORY_COAST_REGIONS.map((r) => (
                   <option key={r.code} value={r.name}>
@@ -481,9 +518,10 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 Section syndicale *
               </label>
               <select
+                disabled={isSectionLocked}
                 value={section}
                 onChange={(e) => setSection(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
               >
                 {selectedRegionMeta.sections.map((s) => (
                   <option key={s} value={s}>

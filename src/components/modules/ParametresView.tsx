@@ -16,6 +16,7 @@ import {
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import { isSecretaryGeneral } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
   DEFAULT_SITE_SHOWCASE_CONFIG,
@@ -36,6 +37,7 @@ interface ParametresViewProps {
   members: MemberDossier[];
   smsCampaigns: SmsCampaign[];
   currentUser: UserAccount | null;
+  firebaseEmail?: string | null;
 }
 
 type ParamTabId = 'site' | 'national' | 'communication';
@@ -46,29 +48,15 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
   members,
   smsCampaigns,
   currentUser,
+  firebaseEmail,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<ParamTabId>('site');
 
-  // --- Access Check: Secrétaire Général National / Admin National / Super Admin ---
-  const hasFullSgAccess = useMemo(() => {
-    if (!currentUser) return false;
-    if (
-      currentUser.role === 'super_admin' ||
-      currentUser.role === 'admin_national' ||
-      currentUser.role === 'secretaire_general'
-    ) {
-      return true;
-    }
-    if (
-      currentUser.status === 'actif' &&
-      settings?.secretaryGeneral &&
-      currentUser.displayName.trim().toLowerCase() ===
-        settings.secretaryGeneral.trim().toLowerCase()
-    ) {
-      return true;
-    }
-    return false;
-  }, [currentUser, settings]);
+  // --- Access Check: EXCLUSIVELY Secrétaire Général National ---
+  const hasFullSgAccess = useMemo(
+    () => isSecretaryGeneral(currentUser, firebaseEmail),
+    [currentUser, firebaseEmail],
+  );
 
   // --- 1. Site Showcase Configuration State ---
   const mergedSite = useMemo(

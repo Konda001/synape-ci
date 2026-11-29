@@ -46,29 +46,42 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
-    function isAdmin() {
+    // EXCLUSIVE FULL ACCESS: Only the Secrétaire Général National (or bootstrapped owner)
+    function isSecretaryGeneral() {
       return isBootstrappedAdmin() || (
         hasUserRecord() &&
         userRecord().status == 'actif' &&
-        userRecord().role in ['super_admin', 'admin_national', 'secretaire_general']
+        userRecord().role in ['secretaire_general', 'super_admin']
       );
     }
 
-    function isSecretaryGeneralOrAdmin() {
-      return isAdmin() || (
+    // Tiered Operational Roles (Strictly restricted vs SG National)
+    function isNationalAdmin() {
+      return isSecretaryGeneral() || (
         hasUserRecord() &&
         userRecord().status == 'actif' &&
-        exists(/databases/$(database)/documents/settings/national) &&
-        userRecord().displayName == get(/databases/$(database)/documents/settings/national).data.secretaryGeneral
+        userRecord().role == 'admin_national'
       );
     }
 
-    function isRegionalOrCardStaff() {
-      return isSecretaryGeneralOrAdmin() || (
-        hasUserRecord() &&
+    function isRegionalOfficer() {
+      return hasUserRecord() &&
         userRecord().status == 'actif' &&
-        userRecord().role in ['responsable_regional', 'responsable_section', 'operateur_cartes']
-      );
+        userRecord().role == 'responsable_regional' &&
+        isStringBounded(userRecord().assignedRegion, 2, 80);
+    }
+
+    function isSectionOfficer() {
+      return hasUserRecord() &&
+        userRecord().status == 'actif' &&
+        userRecord().role == 'responsable_section' &&
+        isStringBounded(userRecord().assignedSection, 2, 80);
+    }
+
+    function isCardOperator() {
+      return hasUserRecord() &&
+        userRecord().status == 'actif' &&
+        userRecord().role == 'operateur_cartes';
     }
 
     function isStringBounded(val, minLen, maxLen) {
@@ -96,7 +109,8 @@ service cloud.firestore {
         'responsable_regional',
         'responsable_section',
         'operateur_cartes',
-        'verificateur'
+        'verificateur',
+        'membre'
       ] &&
       isStringBounded(data.assignedRegion, 0, 80) &&
       isStringBounded(data.assignedSection, 0, 80) &&
@@ -190,7 +204,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'type', 'name', 'code', 'region', 'department',
-        'delegateName', 'delegateContact', 'createdBy', 'createdAt', 'updatedAt'
+        'delegateName', 'delegateContact', 'createdBy', 'authorizedUids', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
       data.type in ['region', 'section', 'etablissement'] &&
@@ -201,6 +215,11 @@ service cloud.firestore {
       isStringBounded(data.delegateName, 0, 120) &&
       isStringBounded(data.delegateContact, 0, 60) &&
       isValidId(data.createdBy) &&
+      (!('authorizedUids' in data) || (
+        data.authorizedUids is list &&
+        data.authorizedUids.size() <= 20 &&
+        (data.authorizedUids.size() == 0 || data.authorizedUids[0] is string)
+      )) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -361,9 +380,9 @@ service cloud.firestore {
 
     // 4. Collection Rules
 
-    // /users/{userId} — PII & RBAC Profiles
+    // /users/{userId} — PII & RBAC Profiles (Only SG National manages roles)
     match /users/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isSecretaryGeneralOrAdmin());
+      allow get: if isValidId(userId) && (isOwner(userId) || isSecretaryGeneral());
       allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && resource.data.uid == request.auth.uid);
 
       allow create: if isVerifiedEmail() &&
@@ -374,8 +393,8 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          (isBootstrappedAdmin() && incoming().role == 'super_admin' && incoming().status == 'actif') ||
-          (incoming().role == 'verificateur' && incoming().status == 'en_attente')
+          (isBootstrappedAdmin() && incoming().role in ['super_admin', 'secretaire_general'] && incoming().status == 'actif') ||
+          (incoming().role == 'membre' && incoming().status == 'en_attente')
         );
 
       allow update: if isVerifiedEmail() &&
@@ -385,19 +404,22 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          (isSecretaryGeneralOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'assignedRegion', 'assignedSection', 'status', 'displayName', 'updatedAt'])) ||
+          (isSecretaryGeneral() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'assignedRegion', 'assignedSection', 'status', 'displayName', 'updatedAt'])) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) && incoming().role == existing().role && incoming().status == existing().status)
         );
 
-      allow delete: if isValidId(userId) && isAdmin();
+      allow delete: if isValidId(userId) && isSecretaryGeneral();
     }
 
-    // /members/{memberId} — National Member Dossiers (Contains PII)
+    // /members/{memberId} — National Member Dossiers (Strictly scoped by union role & territory)
     match /members/{memberId} {
       allow get: if isValidId(memberId) && isVerifiedEmail() && (
-        isSecretaryGeneralOrAdmin() ||
+        isSecretaryGeneral() ||
+        isNationalAdmin() ||
         resource.data.createdBy == request.auth.uid ||
-        request.auth.uid in resource.data.authorizedUids
+        (isRegionalOfficer() && resource.data.region == userRecord().assignedRegion) ||
+        (isSectionOfficer() && resource.data.section == userRecord().assignedSection) ||
+        (isCardOperator() && resource.data.status == 'actif')
       );
 
       allow list: if isBootstrappedAdmin() || (
@@ -416,8 +438,20 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         (
-          isSecretaryGeneralOrAdmin() ||
-          (incoming().status == 'en_attente' && incoming().cardStatus == 'non_emise' && incoming().matricule == '' && incoming().qrToken == '')
+          isSecretaryGeneral() ||
+          (
+            incoming().status == 'en_attente' &&
+            incoming().cardStatus == 'non_emise' &&
+            incoming().matricule == '' &&
+            incoming().qrToken == '' &&
+            (
+              isNationalAdmin() ||
+              (isRegionalOfficer() && incoming().region == userRecord().assignedRegion) ||
+              (isSectionOfficer() && incoming().section == userRecord().assignedSection) ||
+              // Self-enrollment by any verified member (personal dossier only)
+              incoming().authorizedUids.size() == 1
+            )
+          )
         );
 
       allow update: if isVerifiedEmail() &&
@@ -427,15 +461,23 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (existing().status != 'radie' || isSecretaryGeneralOrAdmin()) &&
+        (existing().status != 'radie' || isSecretaryGeneral()) &&
         (
-          isSecretaryGeneralOrAdmin() ||
+          isSecretaryGeneral() ||
           (
-            isRegionalOrCardStaff() &&
+            (isNationalAdmin() || (isRegionalOfficer() && existing().region == userRecord().assignedRegion)) &&
+            incoming().status != 'radie' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'cardStatus', 'matricule', 'qrToken', 'rejectionReason',
               'validatedBy', 'validatedAt', 'updatedAt'
             ])
+          ) ||
+          (
+            isCardOperator() &&
+            existing().status == 'actif' &&
+            incoming().status == 'actif' &&
+            incoming().cardStatus in ['produite', 'distribuee'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['cardStatus', 'updatedAt'])
           ) ||
           (
             existing().createdBy == request.auth.uid &&
@@ -448,41 +490,47 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(memberId) && isAdmin();
+      allow delete: if isValidId(memberId) && isSecretaryGeneral();
     }
 
-    // /card_verifications/{qrToken} — Public Non-PII QR Verification Index
+    // /card_verifications/{qrToken} — Public Single-Doc QR Verification Index (No blanket listing)
     match /card_verifications/{qrToken} {
       allow get: if isValidId(qrToken);
-      allow list: if isBootstrappedAdmin() || (isVerifiedEmail() && resource.data.qrToken is string);
+      allow list: if isBootstrappedAdmin();
 
       allow create: if isVerifiedEmail() &&
         isValidId(qrToken) &&
         isValidCardVerification(incoming()) &&
         incoming().qrToken == qrToken &&
         incoming().updatedAt == request.time &&
-        isRegionalOrCardStaff();
+        (isNationalAdmin() || isRegionalOfficer());
 
       allow update: if isVerifiedEmail() &&
         isValidId(qrToken) &&
         isValidCardVerification(incoming()) &&
         incoming().qrToken == existing().qrToken &&
         incoming().updatedAt == request.time &&
-        isRegionalOrCardStaff() &&
+        (isNationalAdmin() || isRegionalOfficer() || isCardOperator()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'fullName', 'region', 'section', 'establishment', 'functionTitle',
           'photoUrl', 'memberStatus', 'cardStatus', 'issuedAt', 'expiresAt', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(qrToken) && isAdmin();
+      allow delete: if isValidId(qrToken) && isSecretaryGeneral();
     }
 
-    // /structures/{structureId} — Territorial Units (Non-PII)
+    // /structures/{structureId} — Territorial Units (Scoped to union officers)
     match /structures/{structureId} {
-      allow get: if isValidId(structureId);
+      allow get: if isValidId(structureId) && isVerifiedEmail() && (
+        isNationalAdmin() ||
+        isRegionalOfficer() ||
+        isSectionOfficer()
+      );
       allow list: if isBootstrappedAdmin() || (
-        isVerifiedEmail() &&
-        resource.data.type in ['region', 'section', 'etablissement']
+        isVerifiedEmail() && (
+          resource.data.createdBy == request.auth.uid ||
+          (resource.data.authorizedUids is list && request.auth.uid in resource.data.authorizedUids)
+        )
       );
 
       allow create: if isVerifiedEmail() &&
@@ -492,7 +540,11 @@ service cloud.firestore {
         incoming().createdBy == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        isRegionalOrCardStaff();
+        (
+          isSecretaryGeneral() ||
+          isNationalAdmin() ||
+          (isRegionalOfficer() && incoming().region == userRecord().assignedRegion)
+        );
 
       allow update: if isVerifiedEmail() &&
         isValidId(structureId) &&
@@ -501,19 +553,21 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        isSecretaryGeneralOrAdmin() &&
+        isSecretaryGeneral() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'code', 'region', 'department', 'delegateName', 'delegateContact', 'updatedAt'
+          'name', 'code', 'region', 'department', 'delegateName', 'delegateContact', 'authorizedUids', 'updatedAt'
         ]);
 
-      allow delete: if isValidId(structureId) && isAdmin();
+      allow delete: if isValidId(structureId) && isSecretaryGeneral();
     }
 
-    // /cotisations/{cotisationId} — Financial Dues Ledger
+    // /cotisations/{cotisationId} — Financial Dues Ledger (SG, Regional & Section Officers only)
     match /cotisations/{cotisationId} {
       allow get: if isValidId(cotisationId) && isVerifiedEmail() && (
-        isSecretaryGeneralOrAdmin() ||
+        isSecretaryGeneral() ||
         resource.data.recordedBy == request.auth.uid ||
+        (isRegionalOfficer() && resource.data.region == userRecord().assignedRegion) ||
+        (isSectionOfficer() && resource.data.section == userRecord().assignedSection) ||
         request.auth.uid in resource.data.authorizedUids
       );
 
@@ -532,7 +586,11 @@ service cloud.firestore {
         request.auth.uid in incoming().authorizedUids &&
         incoming().createdAt == request.time &&
         existsAfter(/databases/$(database)/documents/members/$(incoming().memberId)) &&
-        isRegionalOrCardStaff();
+        (
+          isSecretaryGeneral() ||
+          (isRegionalOfficer() && incoming().region == userRecord().assignedRegion) ||
+          (isSectionOfficer() && incoming().section == userRecord().assignedSection)
+        );
 
       allow update: if isVerifiedEmail() &&
         isValidId(cotisationId) &&
@@ -541,16 +599,16 @@ service cloud.firestore {
         incoming().memberId == existing().memberId &&
         incoming().recordedBy == existing().recordedBy &&
         incoming().createdAt == existing().createdAt &&
-        isSecretaryGeneralOrAdmin() &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountFcfa', 'reference']);
+        isSecretaryGeneral() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountFcfa', 'reference', 'authorizedUids']);
 
-      allow delete: if isValidId(cotisationId) && isAdmin();
+      allow delete: if isValidId(cotisationId) && isSecretaryGeneral();
     }
 
-    // /audit_logs/{logId} — Immutable Traceability Journal
+    // /audit_logs/{logId} — Immutable Traceability Journal (Full view SG National only)
     match /audit_logs/{logId} {
       allow get: if isValidId(logId) && isVerifiedEmail() && (
-        isSecretaryGeneralOrAdmin() ||
+        isSecretaryGeneral() ||
         resource.data.actorUid == request.auth.uid
       );
 
@@ -570,7 +628,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // /settings/{settingId} — National Platform Configuration
+    // /settings/{settingId} — National Platform Configuration (Exclusive SG National)
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
       allow list: if resource.data.acronym is string;
@@ -581,7 +639,7 @@ service cloud.firestore {
         incoming().id == settingId &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        isSecretaryGeneralOrAdmin();
+        isSecretaryGeneral();
 
       allow update: if isVerifiedEmail() &&
         isValidId(settingId) &&
@@ -589,7 +647,7 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        isSecretaryGeneralOrAdmin() &&
+        isSecretaryGeneral() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'unionName', 'acronym', 'headquarters', 'secretaryGeneral',
           'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
@@ -599,7 +657,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // /site_config/{configId} — Public Vitrine Content & Gallery Images (Full Access SG National)
+    // /site_config/{configId} — Public Vitrine Content & Gallery Images (Exclusive SG National)
     match /site_config/{configId} {
       allow get: if isValidId(configId);
       allow list: if resource.data.id is string;
@@ -610,7 +668,7 @@ service cloud.firestore {
         incoming().id == configId &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        isSecretaryGeneralOrAdmin();
+        isSecretaryGeneral();
 
       allow update: if isVerifiedEmail() &&
         isValidId(configId) &&
@@ -618,7 +676,7 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().updatedBy == request.auth.uid &&
         incoming().updatedAt == request.time &&
-        isSecretaryGeneralOrAdmin() &&
+        isSecretaryGeneral() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'heroTitle', 'heroSubtitle', 'heroBannerUrl', 'heroBannerCaption',
           'galleryTitle', 'gallerySubtitle',
@@ -632,10 +690,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // /sms_campaigns/{campaignId} — Collective SMS Broadcasts (Secrétaire Général National)
+    // /sms_campaigns/{campaignId} — Collective SMS Broadcasts (Exclusive SG National)
     match /sms_campaigns/{campaignId} {
       allow get: if isValidId(campaignId) && isVerifiedEmail() && (
-        isSecretaryGeneralOrAdmin() ||
+        isSecretaryGeneral() ||
         resource.data.senderUid == request.auth.uid
       );
 
@@ -650,7 +708,7 @@ service cloud.firestore {
         incoming().id == campaignId &&
         incoming().senderUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        isSecretaryGeneralOrAdmin();
+        isSecretaryGeneral();
 
       allow update: if false;
       allow delete: if false;

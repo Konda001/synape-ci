@@ -13,6 +13,7 @@ import {
   Settings,
   Shield,
   TrendingUp,
+  UserCheck,
   UserPlus,
   Users,
   Wallet,
@@ -40,6 +41,16 @@ import { BOOTSTRAPPED_ADMIN_EMAIL } from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
 import { seedNationalRegistry } from './lib/seedData';
 import {
+  getAllowedWorkspaceTabs,
+  isActiveOfficer,
+  isSecretaryGeneral,
+  ROLE_LABELS,
+  scopeCotisationsForUser,
+  scopeMembersForUser,
+  scopeStructuresForUser,
+  WorkspaceTabId,
+} from './lib/rbac';
+import {
   AuditLog,
   CotisationRecord,
   MemberDossier,
@@ -59,6 +70,7 @@ import {
   SyndicatMissionsView,
   VitrineHomeView,
 } from './components/ShowcaseSections';
+import { MonDossierView } from './components/modules/MonDossierView';
 import { DashboardView } from './components/modules/DashboardView';
 import { MembersView } from './components/modules/MembersView';
 import { InscriptionsView } from './components/modules/InscriptionsView';
@@ -71,7 +83,7 @@ import { UtilisateursView } from './components/modules/UtilisateursView';
 import { ParametresView } from './components/modules/ParametresView';
 
 interface NavItem {
-  id: NavSectionId;
+  id: WorkspaceTabId;
   label: string;
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
@@ -86,8 +98,9 @@ const SITE_NAV_ITEMS: { id: SiteSectionId; label: string }[] = [
 ];
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Tableau de bord', subtitle: 'Vue nationale', icon: LayoutGrid },
-  { id: 'membres', label: 'Membres', subtitle: 'Base nationale', icon: Users },
+  { id: 'mon_dossier', label: 'Mon dossier', subtitle: 'Accès personnel', icon: UserCheck },
+  { id: 'dashboard', label: 'Tableau de bord', subtitle: 'Vue du périmètre', icon: LayoutGrid },
+  { id: 'membres', label: 'Membres', subtitle: 'Registre habilité', icon: Users },
   { id: 'inscriptions', label: 'Inscriptions', subtitle: 'Demandes et validations', icon: UserPlus },
   { id: 'cartes', label: 'Cartes', subtitle: 'Création et impression', icon: CreditCard },
   { id: 'verification', label: 'Vérification', subtitle: 'Contrôle QR Code', icon: QrCode },
@@ -95,7 +108,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'cotisations', label: 'Cotisations', subtitle: 'Suivi financier', icon: Wallet },
   { id: 'statistiques', label: 'Statistiques', subtitle: 'Rapports et analyses', icon: TrendingUp },
   { id: 'utilisateurs', label: 'Utilisateurs', subtitle: 'Rôles et permissions', icon: Shield },
-  { id: 'parametres', label: 'Paramètres', subtitle: 'Configuration', icon: Settings },
+  { id: 'parametres', label: 'Paramètres', subtitle: 'Configuration SG', icon: Settings },
 ];
 
 function UnifiedPortalApp() {
@@ -106,7 +119,7 @@ function UnifiedPortalApp() {
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [siteSection, setSiteSection] = useState<SiteSectionId>('accueil');
-  const [activeTab, setActiveTab] = useState<NavSectionId>('dashboard');
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>('mon_dossier');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [members, setMembers] = useState<MemberDossier[]>([]);
@@ -173,7 +186,7 @@ function UnifiedPortalApp() {
         uid: fbUser.uid,
         email: (fbUser.email || 'membre@synape-ci.org').slice(0, 160),
         displayName: safeDisplayName,
-        role: isBootAdmin ? 'super_admin' : 'verificateur',
+        role: isBootAdmin ? 'super_admin' : 'membre',
         assignedRegion: isBootAdmin ? 'National' : '',
         assignedSection: '',
         status: isBootAdmin ? 'actif' : 'en_attente',
@@ -222,12 +235,24 @@ function UnifiedPortalApp() {
     };
   }, [syncEpoch]);
 
-  // Firestore real-time subscriptions (only when authenticated)
+  const allowedTabs = getAllowedWorkspaceTabs(currentUser, firebaseUser?.email);
+  const isSg = isSecretaryGeneral(currentUser, firebaseUser?.email);
+  const isOfficer = isActiveOfficer(currentUser, firebaseUser?.email);
+
+  // Clamp activeTab to authorized tabs whenever user role/status changes
+  useEffect(() => {
+    if (!allowedTabs.includes(activeTab)) {
+      setActiveTab(allowedTabs[0] || 'mon_dossier');
+    }
+  }, [allowedTabs.join('|'), activeTab]);
+
+  // Firestore real-time subscriptions (strictly scoped by role & territory)
   useEffect(() => {
     if (!authReady || !firebaseUser || !currentUser) return;
 
     const isBootAdmin =
       firebaseUser.email === BOOTSTRAPPED_ADMIN_EMAIL && firebaseUser.emailVerified;
+    const officerActive = isActiveOfficer(currentUser, firebaseUser.email);
 
     const reportListenerError = (err: unknown, op: OperationType, path: string) => {
       const msg = err instanceof Error ? err.message : String(err);
@@ -251,24 +276,36 @@ function UnifiedPortalApp() {
       (err) => reportListenerError(err, OperationType.GET, 'site_config/showcase'),
     );
 
-    const structuresQuery = isBootAdmin
-      ? collection(db, 'structures')
-      : query(
-          collection(db, 'structures'),
-          where('type', 'in', ['region', 'section', 'etablissement']),
-        );
+    const canSeeStructures =
+      isBootAdmin ||
+      (officerActive &&
+        (currentUser.role === 'secretaire_general' ||
+          currentUser.role === 'super_admin' ||
+          currentUser.role === 'admin_national' ||
+          currentUser.role === 'responsable_regional' ||
+          currentUser.role === 'responsable_section'));
 
-    const unsubStructures = onSnapshot(
-      structuresQuery,
-      (snap) => {
-        setStructures(snap.docs.map((d) => d.data() as StructureUnit));
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'structures'),
-    );
+    let unsubStructures = () => {};
+    if (canSeeStructures) {
+      const structuresQuery = isBootAdmin
+        ? collection(db, 'structures')
+        : query(collection(db, 'structures'), where('authorizedUids', 'array-contains', firebaseUser.uid));
+      unsubStructures = onSnapshot(
+        structuresQuery,
+        (snap) => {
+          setStructures(snap.docs.map((d) => d.data() as StructureUnit));
+        },
+        (err) => reportListenerError(err, OperationType.LIST, 'structures'),
+      );
+    } else {
+      setStructures([]);
+    }
 
     const membersQuery = isBootAdmin
       ? collection(db, 'members')
-      : query(collection(db, 'members'), where('createdBy', '==', firebaseUser.uid));
+      : officerActive
+        ? query(collection(db, 'members'), where('authorizedUids', 'array-contains', firebaseUser.uid))
+        : query(collection(db, 'members'), where('createdBy', '==', firebaseUser.uid));
 
     const unsubMembers = onSnapshot(
       membersQuery,
@@ -278,29 +315,48 @@ function UnifiedPortalApp() {
       (err) => reportListenerError(err, OperationType.LIST, 'members'),
     );
 
-    const cotQuery = isBootAdmin
-      ? collection(db, 'cotisations')
-      : query(collection(db, 'cotisations'), where('recordedBy', '==', firebaseUser.uid));
+    const canSeeCotisations =
+      isBootAdmin ||
+      (officerActive &&
+        (currentUser.role === 'secretaire_general' ||
+          currentUser.role === 'super_admin' ||
+          currentUser.role === 'responsable_regional' ||
+          currentUser.role === 'responsable_section'));
 
-    const unsubCot = onSnapshot(
-      cotQuery,
-      (snap) => {
-        setCotisations(snap.docs.map((d) => d.data() as CotisationRecord));
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'cotisations'),
-    );
+    let unsubCot = () => {};
+    if (canSeeCotisations) {
+      const cotQuery = isBootAdmin
+        ? collection(db, 'cotisations')
+        : query(
+            collection(db, 'cotisations'),
+            where('authorizedUids', 'array-contains', firebaseUser.uid),
+          );
+      unsubCot = onSnapshot(
+        cotQuery,
+        (snap) => {
+          setCotisations(snap.docs.map((d) => d.data() as CotisationRecord));
+        },
+        (err) => reportListenerError(err, OperationType.LIST, 'cotisations'),
+      );
+    } else {
+      setCotisations([]);
+    }
 
-    const auditQuery = isBootAdmin
-      ? collection(db, 'audit_logs')
-      : query(collection(db, 'audit_logs'), where('actorUid', '==', firebaseUser.uid));
-
-    const unsubAudit = onSnapshot(
-      auditQuery,
-      (snap) => {
-        setAuditLogs(snap.docs.map((d) => d.data() as AuditLog));
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'audit_logs'),
-    );
+    let unsubAudit = () => {};
+    if (isBootAdmin || officerActive) {
+      const auditQuery = isBootAdmin
+        ? collection(db, 'audit_logs')
+        : query(collection(db, 'audit_logs'), where('actorUid', '==', firebaseUser.uid));
+      unsubAudit = onSnapshot(
+        auditQuery,
+        (snap) => {
+          setAuditLogs(snap.docs.map((d) => d.data() as AuditLog));
+        },
+        (err) => reportListenerError(err, OperationType.LIST, 'audit_logs'),
+      );
+    } else {
+      setAuditLogs([]);
+    }
 
     const usersQuery = isBootAdmin
       ? collection(db, 'users')
@@ -314,17 +370,18 @@ function UnifiedPortalApp() {
       (err) => reportListenerError(err, OperationType.LIST, 'users'),
     );
 
-    const smsQuery = isBootAdmin
-      ? collection(db, 'sms_campaigns')
-      : query(collection(db, 'sms_campaigns'), where('senderUid', '==', firebaseUser.uid));
-
-    const unsubSms = onSnapshot(
-      smsQuery,
-      (snap) => {
-        setSmsCampaigns(snap.docs.map((d) => d.data() as SmsCampaign));
-      },
-      (err) => reportListenerError(err, OperationType.LIST, 'sms_campaigns'),
-    );
+    let unsubSms = () => {};
+    if (isBootAdmin) {
+      unsubSms = onSnapshot(
+        collection(db, 'sms_campaigns'),
+        (snap) => {
+          setSmsCampaigns(snap.docs.map((d) => d.data() as SmsCampaign));
+        },
+        (err) => reportListenerError(err, OperationType.LIST, 'sms_campaigns'),
+      );
+    } else {
+      setSmsCampaigns([]);
+    }
 
     return () => {
       unsubSettings();
@@ -336,7 +393,17 @@ function UnifiedPortalApp() {
       unsubUsers();
       unsubSms();
     };
-  }, [authReady, firebaseUser?.uid, currentUser?.uid, syncEpoch]);
+  }, [
+    authReady,
+    firebaseUser?.uid,
+    firebaseUser?.email,
+    currentUser?.uid,
+    currentUser?.role,
+    currentUser?.status,
+    currentUser?.assignedRegion,
+    currentUser?.assignedSection,
+    syncEpoch,
+  ]);
 
   const navigateSite = (section: SiteSectionId) => {
     setSiteSection(section);
@@ -344,10 +411,19 @@ function UnifiedPortalApp() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openPlatformModule = (moduleId: NavSectionId) => {
-    setActiveTab(moduleId);
+  const openPlatformModule = (moduleId: WorkspaceTabId) => {
+    const safeTarget = allowedTabs.includes(moduleId)
+      ? moduleId
+      : allowedTabs[0] || 'mon_dossier';
+    setActiveTab(safeTarget);
     setSiteSection('plateforme');
     setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDashboardNavigate = (moduleId: NavSectionId) => {
+    if (!allowedTabs.includes(moduleId)) return;
+    setActiveTab(moduleId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -413,14 +489,13 @@ function UnifiedPortalApp() {
     );
   }
 
-  const isAdmin =
-    Boolean(firebaseUser) &&
-    (currentUser?.role === 'super_admin' ||
-      currentUser?.role === 'admin_national' ||
-      currentUser?.role === 'secretaire_general' ||
-      firebaseUser?.email === BOOTSTRAPPED_ADMIN_EMAIL);
-
-  const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
+  const scopedMembers = scopeMembersForUser(members, currentUser, firebaseUser?.email);
+  const scopedStructures = scopeStructuresForUser(structures, currentUser, firebaseUser?.email);
+  const scopedCotisations = scopeCotisationsForUser(cotisations, currentUser, firebaseUser?.email);
+  const ownMembers = members.filter((m) => m.createdBy === firebaseUser?.uid);
+  const visibleNavItems = NAV_ITEMS.filter((item) => allowedTabs.includes(item.id));
+  const activeNav =
+    visibleNavItems.find((n) => n.id === activeTab) || visibleNavItems[0] || NAV_ITEMS[0];
 
   return (
     <div className="min-h-screen bg-[#F8FAF9] flex flex-col">
@@ -473,7 +548,7 @@ function UnifiedPortalApp() {
             ) : siteSection !== 'plateforme' ? (
               <button
                 type="button"
-                onClick={() => openPlatformModule('dashboard')}
+                onClick={() => openPlatformModule(allowedTabs[0] || 'mon_dossier')}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
                 <LayoutGrid className="w-4 h-4 text-[#F97316]" />
@@ -548,9 +623,9 @@ function UnifiedPortalApp() {
               {firebaseUser && (
                 <div className="space-y-1 pt-3 border-t border-slate-200">
                   <div className="px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    Modules Plateforme
+                    Mon Espace Autorisé
                   </div>
-                  {NAV_ITEMS.map((item) => {
+                  {visibleNavItems.map((item) => {
                     const Icon = item.icon;
                     const active = siteSection === 'plateforme' && activeTab === item.id;
                     return (
@@ -605,9 +680,9 @@ function UnifiedPortalApp() {
           <VitrineHomeView
             settings={settings}
             siteConfig={siteConfig}
-            members={members}
-            structures={structures}
-            isAuthenticated={Boolean(firebaseUser)}
+            members={isOfficer ? scopedMembers : []}
+            structures={isOfficer ? scopedStructures : []}
+            isAuthenticated={isOfficer}
             onNavigateSite={navigateSite}
             onOpenPlatformModule={openPlatformModule}
           />
@@ -617,14 +692,14 @@ function UnifiedPortalApp() {
           <SyndicatMissionsView
             settings={settings}
             siteConfig={siteConfig}
-            structures={structures}
+            structures={isOfficer ? scopedStructures : []}
             onNavigateSite={navigateSite}
           />
         )}
 
         {siteSection === 'adhesion' && (
           <PublicAdhesionView
-            members={members}
+            members={ownMembers}
             currentUser={currentUser}
             settings={settings}
             signingIn={signingIn}
@@ -658,7 +733,7 @@ function UnifiedPortalApp() {
               </div>
 
               <nav className="p-2.5 space-y-1">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.id;
                   return (
@@ -696,14 +771,8 @@ function UnifiedPortalApp() {
                     {currentUser?.displayName || firebaseUser.displayName}
                   </div>
                   <div className="text-[11px] text-slate-500 truncate">
-                    {currentUser?.role === 'super_admin'
-                      ? 'Super Admin National'
-                      : currentUser?.role === 'secretaire_general'
-                        ? 'Secrétaire Général National'
-                        : currentUser?.role === 'admin_national'
-                          ? 'Admin National'
-                          : currentUser?.role || 'Vérificateur'}{' '}
-                    · {currentUser?.assignedRegion || 'National'}
+                    {currentUser ? ROLE_LABELS[currentUser.role] : 'Adhérent'} ·{' '}
+                    {currentUser?.assignedSection || currentUser?.assignedRegion || 'Personnel'}
                   </div>
                 </div>
                 <button
@@ -720,7 +789,7 @@ function UnifiedPortalApp() {
             {/* Mobile/Tablet Quick Module Strip */}
             <div className="no-print lg:hidden w-full overflow-x-auto pb-1">
               <div className="flex items-center gap-1.5 min-w-max">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.id;
                   return (
@@ -785,73 +854,92 @@ function UnifiedPortalApp() {
                 </div>
               )}
 
-              {activeTab === 'dashboard' && (
+              {activeTab === 'mon_dossier' && (
+                <MonDossierView
+                  ownMembers={ownMembers}
+                  currentUser={currentUser}
+                  settings={settings}
+                  onGoToAdhesion={() => navigateSite('adhesion')}
+                  onGoToVerification={() => setActiveTab('verification')}
+                />
+              )}
+              {activeTab === 'dashboard' && allowedTabs.includes('dashboard') && (
                 <DashboardView
-                  members={members}
-                  structures={structures}
-                  cotisations={cotisations}
+                  members={scopedMembers}
+                  structures={scopedStructures}
+                  cotisations={scopedCotisations}
                   auditLogs={auditLogs}
                   settings={settings}
-                  onNavigate={setActiveTab}
+                  onNavigate={handleDashboardNavigate}
                   onSeedDatabase={handleManualSeed}
-                  isAdmin={isAdmin}
+                  isAdmin={isSg}
                   seeding={seeding}
                 />
               )}
-              {activeTab === 'membres' && (
+              {activeTab === 'membres' && allowedTabs.includes('membres') && (
                 <MembersView
-                  members={members}
+                  members={scopedMembers}
                   currentUser={currentUser}
                   settings={settings}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
-              {activeTab === 'inscriptions' && (
+              {activeTab === 'inscriptions' && allowedTabs.includes('inscriptions') && (
                 <InscriptionsView
-                  members={members}
+                  members={scopedMembers}
                   currentUser={currentUser}
                   settings={settings}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
-              {activeTab === 'cartes' && (
+              {activeTab === 'cartes' && allowedTabs.includes('cartes') && (
                 <CartesView
-                  members={members}
+                  members={scopedMembers}
                   currentUser={currentUser}
                   settings={settings}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
               {activeTab === 'verification' && <VerificationView />}
-              {activeTab === 'structures' && (
+              {activeTab === 'structures' && allowedTabs.includes('structures') && (
                 <StructuresView
-                  structures={structures}
-                  members={members}
+                  structures={scopedStructures}
+                  members={scopedMembers}
                   currentUser={currentUser}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
-              {activeTab === 'cotisations' && (
+              {activeTab === 'cotisations' && allowedTabs.includes('cotisations') && (
                 <CotisationsView
-                  cotisations={cotisations}
-                  members={members}
+                  cotisations={scopedCotisations}
+                  members={scopedMembers}
                   settings={settings}
                   currentUser={currentUser}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
-              {activeTab === 'statistiques' && (
-                <StatistiquesView members={members} cotisations={cotisations} />
+              {activeTab === 'statistiques' && allowedTabs.includes('statistiques') && (
+                <StatistiquesView members={scopedMembers} cotisations={scopedCotisations} />
               )}
-              {activeTab === 'utilisateurs' && (
+              {activeTab === 'utilisateurs' && allowedTabs.includes('utilisateurs') && (
                 <UtilisateursView
                   users={users}
                   auditLogs={auditLogs}
+                  members={scopedMembers}
+                  cotisations={scopedCotisations}
+                  structures={scopedStructures}
                   currentUser={currentUser}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
-              {activeTab === 'parametres' && (
+              {activeTab === 'parametres' && allowedTabs.includes('parametres') && (
                 <ParametresView
                   settings={settings}
                   siteConfig={siteConfig}
-                  members={members}
+                  members={scopedMembers}
                   smsCampaigns={smsCampaigns}
                   currentUser={currentUser}
+                  firebaseEmail={firebaseUser.email}
                 />
               )}
             </main>

@@ -3,6 +3,12 @@ import { Download, Eye, Search, ShieldAlert, UserCheck, UserX, X } from 'lucide-
 import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import {
+  canChangeMemberStatus,
+  canExportData,
+  canRadiateMember,
+  scopeMembersForUser,
+} from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import { MemberDossier, MemberStatus, PlatformSettings, UserAccount } from '../../types/synapeci';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
@@ -12,33 +18,32 @@ interface MembersViewProps {
   members: MemberDossier[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  firebaseEmail?: string | null;
 }
 
-export const MembersView: React.FC<MembersViewProps> = ({ members, currentUser, settings }) => {
+export const MembersView: React.FC<MembersViewProps> = ({
+  members,
+  currentUser,
+  settings,
+  firebaseEmail,
+}) => {
   const [search, setSearch] = useState('');
   const [regionFilter, setRegionFilter] = useState('TOUTES');
   const [statusFilter, setStatusFilter] = useState<'TOUS' | MemberStatus>('TOUS');
   const [selectedMember, setSelectedMember] = useState<MemberDossier | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  // Enforce role-based territorial scoping
-  const scopedMembers = useMemo(() => {
-    if (!currentUser) return [];
-    if (
-      currentUser.role === 'super_admin' ||
-      currentUser.role === 'admin_national' ||
-      currentUser.role === 'operateur_cartes'
-    ) {
-      return members;
-    }
-    if (currentUser.role === 'responsable_regional' && currentUser.assignedRegion) {
-      return members.filter((m) => m.region === currentUser.assignedRegion);
-    }
-    if (currentUser.role === 'responsable_section' && currentUser.assignedSection) {
-      return members.filter((m) => m.section === currentUser.assignedSection);
-    }
-    return members;
-  }, [members, currentUser]);
+  // Enforce strict fail-closed role-based territorial scoping
+  const scopedMembers = useMemo(
+    () => scopeMembersForUser(members, currentUser, firebaseEmail),
+    [members, currentUser, firebaseEmail],
+  );
+
+  const allowExport = canExportData(currentUser, firebaseEmail);
+  const allowStatusEdit = canChangeMemberStatus(currentUser, firebaseEmail);
+  const allowRadiate = canRadiateMember(currentUser, firebaseEmail);
+  const isRegionLocked =
+    currentUser?.role === 'responsable_regional' || currentUser?.role === 'responsable_section';
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -157,14 +162,16 @@ export const MembersView: React.FC<MembersViewProps> = ({ members, currentUser, 
             Registre centralisé des adhérents · {filtered.length} dossier(s) affiché(s)
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
-        >
-          <Download className="w-4 h-4" />
-          Exporter CSV
-        </button>
+        {allowExport && (
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            Exporter CSV
+          </button>
+        )}
       </div>
 
       {/* Filters Toolbar */}
@@ -182,9 +189,10 @@ export const MembersView: React.FC<MembersViewProps> = ({ members, currentUser, 
 
         <div className="flex flex-wrap items-center gap-2">
           <select
-            value={regionFilter}
+            disabled={isRegionLocked}
+            value={isRegionLocked && currentUser?.assignedRegion ? currentUser.assignedRegion : regionFilter}
             onChange={(e) => setRegionFilter(e.target.value)}
-            className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-700"
+            className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-700 disabled:bg-slate-50"
           >
             <option value="TOUTES">Toutes les régions</option>
             {IVORY_COAST_REGIONS.map((r) => (
@@ -357,46 +365,49 @@ export const MembersView: React.FC<MembersViewProps> = ({ members, currentUser, 
                 </div>
 
                 {/* Administrative Actions */}
-                <div className="p-4 border border-slate-200 rounded-xl space-y-3">
-                  <div className="text-xs font-semibold text-slate-700">
-                    Actions administratives &amp; disciplinaires (traçabilité active)
+                {allowStatusEdit && (
+                  <div className="p-4 border border-slate-200 rounded-xl space-y-3">
+                    <div className="text-xs font-semibold text-slate-700">
+                      Actions administratives &amp; disciplinaires (traçabilité active)
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedMember.status !== 'actif' &&
+                        (selectedMember.status !== 'radie' || allowRadiate) && (
+                          <button
+                            type="button"
+                            disabled={busyId === selectedMember.id}
+                            onClick={() => handleStatusChange(selectedMember, 'actif')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
+                          >
+                            <UserCheck className="w-3.5 h-3.5" />
+                            Réactiver membre
+                          </button>
+                        )}
+                      {selectedMember.status === 'actif' && (
+                        <button
+                          type="button"
+                          disabled={busyId === selectedMember.id}
+                          onClick={() => handleStatusChange(selectedMember, 'suspendu')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-100 hover:bg-amber-200 rounded-lg"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Suspendre (révoque carte)
+                        </button>
+                      )}
+                      {allowRadiate && selectedMember.status !== 'radie' && (
+                        <button
+                          type="button"
+                          disabled={busyId === selectedMember.id}
+                          onClick={() => handleStatusChange(selectedMember, 'radie')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg"
+                        >
+                          <UserX className="w-3.5 h-3.5" />
+                          Radier définitivement
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedMember.status !== 'actif' && (
-                      <button
-                        type="button"
-                        disabled={busyId === selectedMember.id}
-                        onClick={() => handleStatusChange(selectedMember, 'actif')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        Réactiver membre
-                      </button>
-                    )}
-                    {selectedMember.status === 'actif' && (
-                      <button
-                        type="button"
-                        disabled={busyId === selectedMember.id}
-                        onClick={() => handleStatusChange(selectedMember, 'suspendu')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-100 hover:bg-amber-200 rounded-lg"
-                      >
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                        Suspendre (révoque carte)
-                      </button>
-                    )}
-                    {selectedMember.status !== 'radie' && (
-                      <button
-                        type="button"
-                        disabled={busyId === selectedMember.id}
-                        onClick={() => handleStatusChange(selectedMember, 'radie')}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg"
-                      >
-                        <UserX className="w-3.5 h-3.5" />
-                        Radier définitivement
-                      </button>
-                    )}
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* 3D Card Preview */}

@@ -17,7 +17,8 @@ export type UserRole =
   | 'responsable_regional'
   | 'responsable_section'
   | 'operateur_cartes'
-  | 'verificateur';
+  | 'verificateur'
+  | 'membre';
 
 export type UserStatus = 'actif' | 'en_attente' | 'suspendu';
 
@@ -99,6 +100,7 @@ export interface StructureUnit {
   delegateName: string;
   delegateContact: string;
   createdBy: string;
+  authorizedUids?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
