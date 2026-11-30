@@ -50,6 +50,7 @@ import {
 } from '../types/synapeci';
 import { MemberCard3D } from './three/MemberCard3D';
 import { NationalTerritorial3D } from './three/NationalTerritorial3D';
+import { PortraitSelectorField } from './ui/PortraitSelectorField';
 import { SynapeciCrest, Tactile3DCard } from './ui/SynapeciCrest';
 
 export type SiteSectionId =
@@ -1006,7 +1007,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         cniNumber: cniNumber.trim().toUpperCase().slice(0, 40),
         phone: phone.trim().slice(0, 30),
         email: (email.trim() || actor.email || '').slice(0, 160),
-        photoUrl: photoChoice.slice(0, 512),
+        photoUrl: photoChoice.slice(0, 120000),
         region: region.slice(0, 80),
         department: department.slice(0, 80),
         section: section.slice(0, 80),
@@ -1374,38 +1375,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             </div>
           </div>
 
-          {/* Choix du portrait */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-2">
-              Portrait officiel d&apos;identification
-            </label>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {[
-                { label: 'Portrait A', url: EDUCATOR_PORTRAITS.maleSenior },
-                { label: 'Portrait B', url: EDUCATOR_PORTRAITS.femalePrincipal },
-                { label: 'Portrait C', url: EDUCATOR_PORTRAITS.maleProfessor },
-              ].map((p) => (
-                <button
-                  key={p.url}
-                  type="button"
-                  onClick={() => setPhotoChoice(p.url)}
-                  className={`flex items-center gap-2 p-1.5 pr-3 rounded-lg border text-xs font-medium transition-colors ${
-                    photoChoice === p.url
-                      ? 'border-[#0E7C3A] bg-emerald-50 text-[#095E2B]'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <img
-                    src={p.url}
-                    alt={p.label}
-                    referrerPolicy="no-referrer"
-                    className="w-8 h-8 rounded object-cover"
-                  />
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* Choix du portrait + Options Galerie & Caméra (fond gris clair intelligent) */}
+          <PortraitSelectorField value={photoChoice} onChange={setPhotoChoice} />
 
           <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-[11px] text-slate-500 flex items-center gap-1.5">

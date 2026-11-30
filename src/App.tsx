@@ -28,6 +28,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
@@ -37,7 +38,7 @@ import {
   OperationType,
   testConnection,
 } from './lib/firebase';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from './data/ivoryCoastRegions';
+import { isFullAccessSgEmail, SECRETARY_GENERAL_EMAIL } from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
 import { seedNationalRegistry } from './lib/seedData';
 import {
@@ -176,8 +177,9 @@ function UnifiedPortalApp() {
         return;
       }
 
-      const isBootAdmin =
-        fbUser.email === BOOTSTRAPPED_ADMIN_EMAIL && fbUser.emailVerified;
+      const normalizedEmail = (fbUser.email || '').trim().toLowerCase();
+      const isOfficialSg = normalizedEmail === SECRETARY_GENERAL_EMAIL;
+      const isBootAdmin = isFullAccessSgEmail(normalizedEmail) && fbUser.emailVerified;
       const rawName = (fbUser.displayName || fbUser.email || 'Responsable SYNAPE-CI').trim();
       const safeDisplayName =
         rawName.length < 2 ? 'Responsable SYNAPE-CI' : rawName.slice(0, 120);
@@ -186,7 +188,7 @@ function UnifiedPortalApp() {
         uid: fbUser.uid,
         email: (fbUser.email || 'membre@synape-ci.org').slice(0, 160),
         displayName: safeDisplayName,
-        role: isBootAdmin ? 'super_admin' : 'membre',
+        role: isBootAdmin ? (isOfficialSg ? 'secretaire_general' : 'super_admin') : 'membre',
         assignedRegion: isBootAdmin ? 'National' : '',
         assignedSection: '',
         status: isBootAdmin ? 'actif' : 'en_attente',
@@ -207,7 +209,31 @@ function UnifiedPortalApp() {
           });
           setCurrentUser(fallbackAccount);
         } else {
-          setCurrentUser(snap.data() as UserAccount);
+          const existing = snap.data() as UserAccount;
+          if (
+            isBootAdmin &&
+            isOfficialSg &&
+            (existing.role !== 'secretaire_general' ||
+              existing.status !== 'actif' ||
+              existing.assignedRegion !== 'National')
+          ) {
+            await updateDoc(userRef, {
+              role: 'secretaire_general',
+              assignedRegion: 'National',
+              assignedSection: '',
+              status: 'actif',
+              updatedAt: serverTimestamp(),
+            });
+            setCurrentUser({
+              ...existing,
+              role: 'secretaire_general',
+              assignedRegion: 'National',
+              assignedSection: '',
+              status: 'actif',
+            });
+          } else {
+            setCurrentUser(existing);
+          }
         }
 
         // Auto-seed initial national data on first super-admin boot if settings/national doesn't exist
@@ -251,7 +277,7 @@ function UnifiedPortalApp() {
     if (!authReady || !firebaseUser || !currentUser) return;
 
     const isBootAdmin =
-      firebaseUser.email === BOOTSTRAPPED_ADMIN_EMAIL && firebaseUser.emailVerified;
+      isFullAccessSgEmail(firebaseUser.email) && firebaseUser.emailVerified;
     const officerActive = isActiveOfficer(currentUser, firebaseUser.email);
 
     const reportListenerError = (err: unknown, op: OperationType, path: string) => {

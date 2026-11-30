@@ -1,7 +1,17 @@
 import { RegionGeoNode } from '../types/synapeci';
 import { resolveAssetUrl } from '../lib/assetUrl';
 
+export const SECRETARY_GENERAL_EMAIL = 'synape.ci2025@gmail.com';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'knpremier1@gmail.com';
+export const FULL_ACCESS_SG_EMAILS: readonly string[] = [
+  SECRETARY_GENERAL_EMAIL,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+];
+
+export function isFullAccessSgEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return FULL_ACCESS_SG_EMAILS.includes(email.trim().toLowerCase());
+}
 
 export const EDUCATOR_PORTRAITS = {
   maleSenior: resolveAssetUrl('/src/assets/images/avatar_educator_1_1795806204851.jpg'),

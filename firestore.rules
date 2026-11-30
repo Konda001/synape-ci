@@ -30,7 +30,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedEmail() && request.auth.token.email == 'knpremier1@gmail.com';
+      return isVerifiedEmail() && request.auth.token.email in [
+        'synape.ci2025@gmail.com',
+        'knpremier1@gmail.com'
+      ];
     }
 
     function isOwner(userId) {
@@ -143,7 +146,7 @@ service cloud.firestore {
       isStringBounded(data.cniNumber, 4, 40) &&
       isStringBounded(data.phone, 6, 30) &&
       isStringBounded(data.email, 0, 160) &&
-      isStringBounded(data.photoUrl, 0, 512) &&
+      isStringBounded(data.photoUrl, 0, 120000) &&
       isStringBounded(data.region, 2, 80) &&
       isStringBounded(data.department, 2, 80) &&
       isStringBounded(data.section, 2, 80) &&
@@ -189,7 +192,7 @@ service cloud.firestore {
       isStringBounded(data.section, 2, 80) &&
       isStringBounded(data.establishment, 2, 140) &&
       isStringBounded(data.functionTitle, 2, 80) &&
-      isStringBounded(data.photoUrl, 0, 512) &&
+      isStringBounded(data.photoUrl, 0, 120000) &&
       data.memberStatus in ['en_attente', 'actif', 'suspendu', 'radie', 'rejete'] &&
       data.cardStatus in ['non_emise', 'a_produire', 'produite', 'distribuee', 'revoquee'] &&
       isStringBounded(data.issuedAt, 4, 40) &&

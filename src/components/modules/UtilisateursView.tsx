@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { History, Lock, Shield, UserCog } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
-import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
+import { isFullAccessSgEmail, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
   isSecretaryGeneral,
   ROLE_LABELS,
@@ -290,7 +290,10 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
                     const regionMeta =
                       IVORY_COAST_REGIONS.find((r) => r.name === u.assignedRegion) ||
                       IVORY_COAST_REGIONS[0];
-                    const isSelfBootstrapped = u.uid === currentUser?.uid && u.role === 'super_admin';
+                    const isPrimarySgOrSelf =
+                      isFullAccessSgEmail(u.email) ||
+                      (u.uid === currentUser?.uid &&
+                        (u.role === 'super_admin' || u.role === 'secretaire_general'));
 
                     return (
                       <tr key={u.uid}>
@@ -300,7 +303,7 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
                         </td>
                         <td className="py-3 px-4">
                           <select
-                            disabled={busyUid === u.uid || isSelfBootstrapped}
+                            disabled={busyUid === u.uid || isPrimarySgOrSelf}
                             value={u.role}
                             onChange={(e) =>
                               handleRoleUpdate(
@@ -385,7 +388,7 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
                         </td>
                         <td className="py-3 px-4">
                           <select
-                            disabled={busyUid === u.uid || isSelfBootstrapped}
+                            disabled={busyUid === u.uid || isPrimarySgOrSelf}
                             value={u.status}
                             onChange={(e) =>
                               handleRoleUpdate(

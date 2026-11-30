@@ -46,13 +46,21 @@
 }
 
 /* Print layout for official CR80 member card */
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
 @media print {
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+  html,
   body {
     background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
   .no-print {
     display: none !important;
@@ -60,9 +68,10 @@
   .print-only-card-sheet {
     display: flex !important;
     flex-direction: column;
-    gap: 16mm;
+    gap: 14mm;
     align-items: center;
     justify-content: center;
-    padding: 10mm;
+    width: 100% !important;
+    padding: 8mm 0 !important;
   }
 }

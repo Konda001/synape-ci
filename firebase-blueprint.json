@@ -116,7 +116,7 @@
         },
         "photoUrl": {
           "type": "string",
-          "maxLength": 512
+          "maxLength": 120000
         },
         "region": {
           "type": "string",
@@ -256,7 +256,7 @@
         },
         "photoUrl": {
           "type": "string",
-          "maxLength": 512
+          "maxLength": 120000
         },
         "memberStatus": {
           "type": "string",

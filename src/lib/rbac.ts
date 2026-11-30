@@ -1,4 +1,4 @@
-import { BOOTSTRAPPED_ADMIN_EMAIL } from '../data/ivoryCoastRegions';
+import { isFullAccessSgEmail } from '../data/ivoryCoastRegions';
 import {
   CotisationRecord,
   MemberDossier,
@@ -48,7 +48,7 @@ export function isSecretaryGeneral(
   user: UserAccount | null | undefined,
   firebaseEmail?: string | null,
 ): boolean {
-  if (firebaseEmail && firebaseEmail === BOOTSTRAPPED_ADMIN_EMAIL) {
+  if (isFullAccessSgEmail(firebaseEmail)) {
     return true;
   }
   if (!user || user.status !== 'actif') return false;

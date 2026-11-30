@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { Globe, Layers, Mail, Phone, RotateCw, ShieldCheck } from 'lucide-react';
+import { Globe, Layers, Mail, Phone, RotateCw } from 'lucide-react';
 import { OFFICIAL_LOGO_URL, SynapeciCrest } from '../ui/SynapeciCrest';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import { MemberStatus, CardStatus } from '../../types/synapeci';
@@ -217,111 +217,154 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
     );
   }
 
-  // Modèle 1 — Institutionnel 3D (Officiel)
+  // Modèle 1 — Institutionnel 3D (avec toutes les informations complètes du Modèle 2)
+  const displayDrena = data.section
+    ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
+    : data.region;
+
   return (
-    <div className="w-full h-full bg-white flex flex-col justify-between relative overflow-hidden">
-      {/* Header Band — Charcoal + Logo Orange/Green accent */}
-      <div className="relative z-10 bg-[#111827] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#DF5200]">
+    <div className="w-full h-full bg-white flex flex-col justify-between relative overflow-hidden select-none">
+      {/* Header Band — Charcoal + Logo + Ivorian Flag */}
+      <div className="relative z-10 bg-[#111827] text-white px-3.5 pt-2 pb-1.5 flex items-center justify-between gap-2 border-b border-white/20">
         <div className="flex items-center gap-2.5 min-w-0">
-          <SynapeciCrest className="w-8 h-8 shrink-0" />
+          <SynapeciCrest className="w-9 h-9 shrink-0 border-white/60" />
           <div className="min-w-0">
-            <div className="text-[10px] font-semibold tracking-wider text-[#F97316]">
-              RÉPUBLIQUE DE CÔTE D&apos;IVOIRE
+            <div className="text-base font-extrabold tracking-wide leading-none">
+              SYNAPE-CI
             </div>
-            <div className="text-sm font-bold tracking-tight leading-tight truncate">
-              SYNAPE-CI · CARTE DE MEMBRE
+            <div className="text-[9px] font-medium text-slate-300 leading-tight mt-0.5 truncate">
+              Syndicat National du Personnel de l&apos;Enseignement Privé
             </div>
           </div>
         </div>
-        <div className="flex h-5 w-8 rounded overflow-hidden border border-white/25 shrink-0">
+        <div className="flex h-4 w-7 rounded overflow-hidden border border-white/25 shrink-0">
           <div className="flex-1 bg-[#DF5200]" />
           <div className="flex-1 bg-white" />
           <div className="flex-1 bg-[#0E7C3A]" />
         </div>
       </div>
 
-      {/* Card Body with Centered Official Logo Watermark in Background */}
-      <div className="relative flex-1 px-4 py-3 flex items-center gap-3.5 bg-white overflow-hidden">
+      {/* Body with Centered Watermark, Overlapping Right Portrait & Complete Info */}
+      <div className="relative z-10 flex-1 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-slate-50/50 via-white to-slate-100/40">
         {/* Centered Official SYNAPE-CI Logo Watermark */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center z-0"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center z-0 pt-3"
         >
           <img
             src={OFFICIAL_LOGO_URL}
             alt=""
             referrerPolicy="no-referrer"
-            className="w-36 h-36 rounded-full object-contain opacity-[0.17] mix-blend-multiply select-none"
+            className="w-36 h-36 rounded-full object-contain opacity-[0.15] mix-blend-multiply select-none"
           />
         </div>
 
-        {/* Portrait Frame */}
-        <div className="relative z-10 w-20 h-24 rounded-lg overflow-hidden border-2 border-[#0E7C3A]/35 bg-slate-100 shrink-0 shadow-xs">
-          {data.photoUrl ? (
-            <img
-              src={resolveAssetUrl(data.photoUrl)}
-              alt={data.fullName}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-              Photo
-            </div>
-          )}
-          {isRevoked && (
-            <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
-              <span className="text-[10px] font-bold text-white -rotate-12 border border-white px-1">
-                RÉVOQUÉE
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Member Identity Data */}
-        <div className="relative z-10 flex-1 min-w-0 space-y-1">
-          <div>
-            <div className="text-[10px] text-slate-500 font-medium">Titulaire</div>
-            <div className="text-sm font-bold text-slate-900 truncate">{data.fullName}</div>
-          </div>
-          <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-            <div className="min-w-0">
-              <div className="text-[10px] text-slate-500 font-medium">Fonction</div>
-              <div className="text-[11px] font-semibold text-slate-800 truncate">
-                {data.functionTitle}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-[10px] text-slate-500 font-medium">Région</div>
-              <div className="text-[11px] font-semibold text-[#0E7C3A] truncate">
-                {data.region}
-              </div>
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="text-[10px] text-slate-500 font-medium">Établissement</div>
-            <div className="text-[11px] font-medium text-slate-800 truncate">
-              {data.establishment}
-            </div>
-          </div>
-        </div>
-
-        {/* Metallic Smart Chip */}
-        <div
-          aria-hidden="true"
-          className="relative z-10 self-start mt-0.5 w-8 h-6 rounded border border-amber-600/60 bg-gradient-to-br from-amber-200 via-amber-400 to-amber-500 opacity-95 shadow-inner shrink-0"
-        />
-      </div>
-
-      {/* Footer Matricule Strip */}
-      <div className="relative z-10 px-4 py-2 bg-[#F8FAF9] border-t border-[#0E7C3A]/20 flex items-center justify-between text-[11px]">
-        <div>
-          <span className="text-slate-500 mr-1.5">Matricule :</span>
-          <span className="font-mono-tabular font-bold text-[#111827]">
-            {isUnissued ? 'EN ATTENTE DE VALIDATION' : data.matricule}
+        {/* CARTE DE MEMBRE Sub-strip */}
+        <div className="relative z-10 bg-[#1E293B] text-white px-3.5 py-0.5 pr-28 border-b-2 border-[#DF5200] flex items-center justify-between">
+          <span className="text-[11px] font-extrabold tracking-wider">
+            CARTE DE MEMBRE
           </span>
         </div>
-        <span className="font-semibold text-[#DF5200]">{data.section}</span>
+
+        {/* Right Overlapping Portrait */}
+        <div className="absolute right-3 top-2 w-[88px] h-[106px] rounded bg-white p-1 border border-slate-300 shadow-md z-20">
+          <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
+            {data.photoUrl ? (
+              <img
+                src={resolveAssetUrl(data.photoUrl)}
+                alt={data.fullName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400">
+                Photo
+              </div>
+            )}
+            {isRevoked && (
+              <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
+                <span className="text-[9px] font-bold text-white -rotate-12 border border-white px-1">
+                  RÉVOQUÉE
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Middle Info Rows */}
+        <div className="relative z-10 pr-28 pt-1 pb-0.5 space-y-1">
+          {/* N° Ribbon */}
+          <div
+            className="px-3.5 py-0.5 text-[10.5px] font-bold text-white"
+            style={{
+              background:
+                'linear-gradient(90deg, #111827 0%, #DF5200 62%, rgba(255,255,255,0) 100%)',
+            }}
+          >
+            <span className="font-mono-tabular">
+              N° : {isUnissued ? 'EN ATTENTE' : data.matricule}
+            </span>
+          </div>
+
+          <div className="px-3.5 space-y-0.5 text-[10.5px] leading-snug">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+              <span className="font-bold text-[#111827] shrink-0">Nom :</span>
+              <span className="font-bold text-[#111827] truncate">{data.fullName}</span>
+            </div>
+            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+              <span className="font-bold text-[#DF5200] shrink-0">Fonction :</span>
+              <span className="font-semibold text-slate-800 truncate">{data.functionTitle}</span>
+            </div>
+            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+              <span className="font-bold text-[#DF5200] shrink-0">Établissement :</span>
+              <span className="font-medium text-slate-800 truncate">{data.establishment}</span>
+            </div>
+            <div className="flex items-baseline gap-1 truncate">
+              <span className="font-bold text-[#DF5200] shrink-0">DRENA :</span>
+              <span className="font-semibold text-[#0E7C3A] truncate">{displayDrena}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Bottom QR + Signatures */}
+        <div className="relative z-20 px-3.5 pb-1 flex items-end justify-between gap-2">
+          <div className="flex items-end gap-2.5">
+            <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1.5">
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt={`QR ${data.matricule}`}
+                  className="w-11 h-11 block"
+                />
+              ) : (
+                <div className="w-11 h-11 bg-slate-100 flex items-center justify-center text-[9px] text-slate-500">
+                  QR
+                </div>
+              )}
+            </div>
+
+            <div className="pb-0.5">
+              <div className="text-[9.5px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+                Signature SG
+              </div>
+              <div className="text-[8.5px] text-slate-500 mt-0.5 truncate max-w-[115px]">
+                {data.secretaryGeneral || 'KOFFI Brou Sylvain'}
+              </div>
+            </div>
+          </div>
+
+          <div className="pb-0.5 pr-1 text-right">
+            <div className="text-[9.5px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+              Signature du Membre
+            </div>
+            <div className="text-[8.5px] text-slate-500 mt-0.5">Titulaire</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Legal Charcoal Strip */}
+      <div className="relative z-10 bg-[#111827] border-t-2 border-[#0E7C3A] px-4 py-1 text-center text-[9.5px] italic font-medium text-slate-100">
+        Toute falsification expose à des poursuites.
       </div>
     </div>
   );
@@ -421,25 +464,18 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
     );
   }
 
-  // Modèle 1 — Verso Sécurité & QR Code (Blanc Nuage + Bandes Noires Haut & Bas)
+  // Modèle 1 — Verso (Blanc Nuage + Bandes Noires Haut & Bas + Informations complètes Modèle 2)
   return (
     <div className="relative w-full h-full bg-[#F3F6F9] text-[#111827] flex flex-col justify-between overflow-hidden select-none">
       {/* Top Black Security Strip */}
-      <div className="relative z-10 h-8 bg-[#0B0F17] border-b-2 border-[#0E7C3A] flex items-center justify-between px-4 shrink-0">
-        <span className="text-[10px] font-mono tracking-wide text-slate-200">
-          SYNAPE-CI DIGITAL · REGISTRE NATIONAL
-        </span>
-        <span
-          className={`text-[10px] font-mono font-bold tracking-wider ${
-            isRevoked ? 'text-red-400' : 'text-emerald-400'
-          }`}
-        >
-          {isRevoked ? 'INVALIDE' : 'AUTHENTIFIÉE'}
+      <div className="relative z-10 h-8 bg-[#0B0F17] border-b-2 border-[#0E7C3A] flex items-center justify-center px-4 shrink-0">
+        <span className="text-xs font-extrabold tracking-wider text-white">
+          DÉFENSE - DIGNITÉ - SOLIDARITÉ
         </span>
       </div>
 
       {/* Cloud-White Center Zone ("Blanc Nuage") */}
-      <div className="relative z-10 flex-1 px-4 py-2.5 flex items-center gap-4 overflow-hidden bg-gradient-to-br from-[#FFFFFF] via-[#F4F7FA] to-[#E8EEF5]">
+      <div className="relative z-10 flex-1 flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#FFFFFF] via-[#F4F7FA] to-[#E8EEF5]">
         {/* Subtle Cloud-White Watermark Crest */}
         <div
           aria-hidden="true"
@@ -449,57 +485,70 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
             src={OFFICIAL_LOGO_URL}
             alt=""
             referrerPolicy="no-referrer"
-            className="w-32 h-32 rounded-full object-contain opacity-[0.09] mix-blend-multiply select-none"
+            className="w-36 h-36 rounded-full object-contain opacity-[0.11] mix-blend-multiply select-none"
           />
         </div>
 
-        {/* Verifiable QR Code */}
-        <div className="relative z-10 bg-white p-1.5 rounded-lg border border-slate-200/90 shrink-0 shadow-sm">
-          {qrDataUrl ? (
-            <img src={qrDataUrl} alt={`QR Code ${data.matricule}`} className="w-24 h-24 block" />
-          ) : (
-            <div className="w-24 h-24 bg-slate-100 flex items-center justify-center text-[10px] text-slate-500">
-              QR
-            </div>
-          )}
+        {/* Bulleted Syndical Commitments */}
+        <div className="relative z-10 px-5 pt-2.5 pb-1.5 space-y-1 text-[11px] italic font-medium text-slate-800">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
+            <span>Assistance et Protection des membres.</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
+            <span>Information et Représentation.</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
+            <span>Soutien juridique en cas de besoin.</span>
+          </div>
         </div>
 
-        <div className="relative z-10 space-y-1.5 text-[11px] min-w-0">
-          <div className="font-bold text-[#DF5200] flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#0E7C3A]" />
-            <span>Contrôle d&apos;authenticité instantané</span>
-          </div>
-          <p className="text-slate-700 leading-snug text-[10px]">
-            Cette carte est la propriété du SYNAPE-CI. Scannez ce QR Code sur la plateforme
-            nationale pour vérifier l&apos;état actif du membre.
-          </p>
-          <div className="pt-1.5 border-t border-slate-300/80 grid grid-cols-2 gap-2 text-[10px]">
-            <div>
-              <span className="text-slate-500 block">Délivrée le</span>
-              <span className="font-mono-tabular font-semibold text-[#111827]">
-                {data.issuedAt || '2026-01-15'}
+        {/* Middle Contact Band + Validity Status */}
+        <div className="relative z-10 px-5 py-2 bg-white/55 border-y border-slate-200/80 flex items-center justify-between gap-2">
+          <div className="space-y-1 text-[10.5px] font-semibold text-[#111827]">
+            <div className="flex items-center gap-2">
+              <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
+                <Phone className="w-2.5 h-2.5" />
               </span>
+              <span className="font-mono-tabular">Contact : 07 52 52 52 52</span>
             </div>
-            <div>
-              <span className="text-slate-500 block">Expire le</span>
-              <span className="font-mono-tabular font-semibold text-[#111827]">
-                {data.expiresAt || '2029-01-15'}
+            <div className="flex items-center gap-2">
+              <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
+                <Mail className="w-2.5 h-2.5" />
               </span>
+              <span>Email : contact@synape-ci.org</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
+                <Globe className="w-2.5 h-2.5" />
+              </span>
+              <span>www.synape-ci.org</span>
+            </div>
+          </div>
+
+          <div className="text-right text-[9.5px] space-y-0.5 shrink-0">
+            <div className={`font-mono font-bold ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
+              {isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE'}
+            </div>
+            <div className="font-mono-tabular text-slate-500">
+              Dél. {data.issuedAt || '2026-01-15'}
+            </div>
+            <div className="font-mono-tabular text-slate-600 font-semibold">
+              Exp. {data.expiresAt || '2029-01-15'}
             </div>
           </div>
         </div>
       </div>
 
       {/* Bottom Black Security Strip */}
-      <div className="relative z-10 h-8 bg-[#0B0F17] border-t-2 border-[#DF5200] flex items-center justify-between px-4 text-[10px] text-slate-200 shrink-0">
-        <span className="truncate pr-2">
-          Le Secrétaire Général :{' '}
-          <strong className="font-semibold text-white">
-            {data.secretaryGeneral || 'KOFFI Brou Sylvain'}
-          </strong>
+      <div className="relative z-10 h-8 bg-[#0B0F17] border-t-2 border-[#DF5200] flex items-center justify-between px-4 text-[10.5px] text-white shrink-0">
+        <span className="font-bold italic truncate pr-2">
+          Siège : {data.headquarters || 'Cocody, Abidjan'}
         </span>
-        <span className="font-mono-tabular font-semibold text-emerald-400 shrink-0">
-          {data.qrToken || 'NON-ASSIGNÉ'}
+        <span className="font-mono-tabular text-[9.5px] font-semibold text-emerald-400 shrink-0">
+          {data.qrToken || 'SYNAPE-CI'}
         </span>
       </div>
     </div>

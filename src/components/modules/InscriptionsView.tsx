@@ -10,6 +10,7 @@ import {
 } from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import { MemberDossier, PlatformSettings, StaffCategory, UserAccount } from '../../types/synapeci';
+import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 
 interface InscriptionsViewProps {
   members: MemberDossier[];
@@ -124,7 +125,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         cniNumber: cniNumber.trim().toUpperCase(),
         phone: phone.trim(),
         email: email.trim(),
-        photoUrl: photoChoice,
+        photoUrl: photoChoice.slice(0, 120000),
         region,
         department,
         section,
@@ -573,38 +574,8 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
             </div>
           </div>
 
-          {/* Photo ID Selector */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-2">
-              Portrait officiel d&apos;identification
-            </label>
-            <div className="flex flex-wrap items-center gap-3">
-              {[
-                { label: 'Portrait A', url: EDUCATOR_PORTRAITS.maleSenior },
-                { label: 'Portrait B', url: EDUCATOR_PORTRAITS.femalePrincipal },
-                { label: 'Portrait C', url: EDUCATOR_PORTRAITS.maleProfessor },
-              ].map((p) => (
-                <button
-                  key={p.url}
-                  type="button"
-                  onClick={() => setPhotoChoice(p.url)}
-                  className={`flex items-center gap-2 p-1.5 pr-3 rounded-lg border text-xs font-medium transition-colors ${
-                    photoChoice === p.url
-                      ? 'border-[#0E7C3A] bg-[#0E7C3A]/10 text-[#0E7C3A]'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  <img
-                    src={p.url}
-                    alt={p.label}
-                    referrerPolicy="no-referrer"
-                    className="w-8 h-8 rounded object-cover"
-                  />
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* Photo ID Selector + Gallery & Camera (Smart Light-Gray Backdrop) */}
+          <PortraitSelectorField value={photoChoice} onChange={setPhotoChoice} />
 
           <div className="pt-2 border-t border-slate-100 flex justify-end gap-3">
             <button
