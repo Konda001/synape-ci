@@ -37,6 +37,7 @@ import {
   googleProvider,
   OperationType,
   testConnection,
+  withFirestoreRetry,
 } from './lib/firebase';
 import { isFullAccessSgEmail, SECRETARY_GENERAL_EMAIL } from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
@@ -204,7 +205,7 @@ function UnifiedPortalApp() {
 
       try {
         const userRef = doc(db, 'users', fbUser.uid);
-        const snap = await getDoc(userRef);
+        const snap = await withFirestoreRetry(() => getDoc(userRef));
 
         if (!snap.exists()) {
           await setDoc(userRef, {
@@ -243,7 +244,7 @@ function UnifiedPortalApp() {
 
         // Auto-seed initial national data on first super-admin boot if settings/national doesn't exist
         if (isBootAdmin) {
-          const cfgSnap = await getDoc(doc(db, 'settings', 'national'));
+          const cfgSnap = await withFirestoreRetry(() => getDoc(doc(db, 'settings', 'national')));
           if (!cfgSnap.exists()) {
             setSeeding(true);
             try {

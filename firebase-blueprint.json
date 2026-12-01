@@ -118,6 +118,10 @@
           "type": "string",
           "maxLength": 120000
         },
+        "memberSignatureUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
         "region": {
           "type": "string",
           "minLength": 2,
@@ -265,6 +269,10 @@
           "type": "string",
           "maxLength": 120000
         },
+        "memberSignatureUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
         "memberStatus": {
           "type": "string",
           "enum": ["en_attente", "actif", "suspendu", "radie", "rejete"]
@@ -359,6 +367,10 @@
           "maxLength": 80
         },
         "photoUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "memberSignatureUrl": {
           "type": "string",
           "maxLength": 120000
         },

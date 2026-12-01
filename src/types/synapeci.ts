@@ -67,6 +67,7 @@ export interface MemberDossier {
   phone: string;
   email: string;
   photoUrl: string;
+  memberSignatureUrl?: string;
   region: string;
   department: string;
   section: string;
@@ -96,6 +97,7 @@ export interface CardVerification {
   establishment: string;
   functionTitle: string;
   photoUrl: string;
+  memberSignatureUrl?: string;
   memberStatus: MemberStatus;
   cardStatus: CardStatus;
   cardTemplate?: CardTemplateId;
@@ -115,6 +117,7 @@ export interface CardRequest {
   establishment: string;
   functionTitle: string;
   photoUrl: string;
+  memberSignatureUrl?: string;
   cardTemplate: CardTemplateId;
   requestType: CardRequestType;
   status: CardRequestStatus;

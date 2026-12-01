@@ -15,6 +15,7 @@ import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   findOpenCardRequestForMember,
   resolveAuthorizedUidsForRegion,
+  sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
 } from '../../lib/memberFirebaseHelpers';
 import { ROLE_LABELS } from '../../lib/rbac';
@@ -29,6 +30,7 @@ import {
   UserAccount,
 } from '../../types/synapeci';
 import { MemberCard3D } from '../three/MemberCard3D';
+import { MemberSignatureField } from '../ui/MemberSignatureField';
 import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
 
@@ -67,6 +69,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
 
   const [editingPhotoForId, setEditingPhotoForId] = useState<string | null>(null);
   const [draftPhoto, setDraftPhoto] = useState<string>('');
+  const [draftMemberSignature, setDraftMemberSignature] = useState<string>('');
   const [draftPhone, setDraftPhone] = useState<string>('');
   const [draftEstablishment, setDraftEstablishment] = useState<string>('');
   const [draftFunctionTitle, setDraftFunctionTitle] = useState<string>('');
@@ -83,6 +86,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
     setFeedback(null);
     setEditingPhotoForId(member.id);
     setDraftPhoto(member.photoUrl);
+    setDraftMemberSignature(member.memberSignatureUrl || '');
     setDraftPhone(member.phone);
     setDraftEstablishment(member.establishment);
     setDraftFunctionTitle(member.functionTitle);
@@ -111,6 +115,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
       draftPhoto || member.photoUrl,
       EDUCATOR_PORTRAITS.maleSenior,
     );
+    const safeSignature = sanitizeOptionalSignatureUrlForFirestore(draftMemberSignature);
 
     const isPendingOrRejected = member.status === 'en_attente' || member.status === 'rejete';
     const canSyncVerificationDoc =
@@ -130,6 +135,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
           establishment: (draftEstablishment.trim() || member.establishment).slice(0, 140),
           functionTitle: (draftFunctionTitle.trim() || member.functionTitle).slice(0, 80),
           photoUrl: safePhoto,
+          memberSignatureUrl: safeSignature,
           status: 'en_attente',
           cardStatus: 'non_emise',
           rejectionReason: '',
@@ -142,17 +148,19 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
           establishment: (draftEstablishment.trim() || member.establishment).slice(0, 140),
           functionTitle: (draftFunctionTitle.trim() || member.functionTitle).slice(0, 80),
           photoUrl: safePhoto,
+          memberSignatureUrl: safeSignature,
           authorizedUids,
           updatedAt: serverTimestamp(),
         });
       } else {
         batch.update(doc(db, 'members', member.id), {
           photoUrl: safePhoto,
+          memberSignatureUrl: safeSignature,
           updatedAt: serverTimestamp(),
         });
       }
 
-      // Update any open pending or in-production card requests with the fresh photo
+      // Update any open pending or in-production card requests with the fresh photo & signature
       const pendingRequests = cardRequests.filter(
         (r) =>
           r.memberId === member.id &&
@@ -162,6 +170,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
       for (const req of pendingRequests) {
         batch.update(doc(db, 'card_requests', req.id), {
           photoUrl: safePhoto,
+          memberSignatureUrl: safeSignature,
           authorizedUids,
           updatedAt: serverTimestamp(),
         });
@@ -176,6 +185,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
       for (const req of inProductionRequests) {
         batch.update(doc(db, 'card_requests', req.id), {
           photoUrl: safePhoto,
+          memberSignatureUrl: safeSignature,
           updatedAt: serverTimestamp(),
         });
       }
@@ -196,6 +206,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
             ) {
               batch.update(doc(db, 'card_verifications', member.qrToken), {
                 photoUrl: safePhoto,
+                memberSignatureUrl: safeSignature,
                 updatedAt: serverTimestamp(),
               });
             }
@@ -268,6 +279,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
         establishment: member.establishment,
         functionTitle: member.functionTitle,
         photoUrl: safePhoto,
+        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
         cardTemplate: requestTemplate,
         requestType,
         status: 'en_attente',
@@ -489,10 +501,10 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                           >
                             <Camera className="w-4 h-4 text-[#DF5200]" />
                             {member.status === 'rejete'
-                              ? 'Corriger ma photo & resoumettre'
+                              ? 'Corriger photo, signature & resoumettre'
                               : editingPhotoForId === member.id
-                                ? 'Fermer l’éditeur photo'
-                                : 'Mettre à jour ma photo'}
+                                ? 'Fermer l’éditeur'
+                                : 'Modifier ma photo / signature'}
                           </button>
                         )}
 
@@ -581,6 +593,10 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                           editingPhotoForId === member.id && draftPhoto
                             ? draftPhoto
                             : member.photoUrl,
+                        memberSignatureUrl:
+                          editingPhotoForId === member.id
+                            ? draftMemberSignature
+                            : member.memberSignatureUrl,
                         qrToken: member.qrToken,
                         memberStatus: member.status,
                         cardStatus: member.cardStatus,
@@ -643,6 +659,11 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                     )}
 
                     <PortraitSelectorField value={draftPhoto} onChange={setDraftPhoto} />
+
+                    <MemberSignatureField
+                      value={draftMemberSignature}
+                      onChange={setDraftMemberSignature}
+                    />
 
                     <div className="flex justify-end gap-2">
                       <button

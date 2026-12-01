@@ -29,6 +29,7 @@ import { resolveAssetUrl } from '../lib/assetUrl';
 import {
   buildCniLockKey,
   resolveAuthorizedUidsForRegion,
+  sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
 } from '../lib/memberFirebaseHelpers';
 import { WorkspaceTabId } from '../lib/rbac';
@@ -59,6 +60,7 @@ import {
 } from '../types/synapeci';
 import { MemberCard3D } from './three/MemberCard3D';
 import { NationalTerritorial3D } from './three/NationalTerritorial3D';
+import { MemberSignatureField } from './ui/MemberSignatureField';
 import { PortraitSelectorField } from './ui/PortraitSelectorField';
 import { SynapeciCrest, Tactile3DCard } from './ui/SynapeciCrest';
 
@@ -86,6 +88,7 @@ interface AdhesionDraft {
   functionTitle: string;
   staffCategory: StaffCategory;
   photoChoice: string;
+  memberSignatureUrl?: string;
   cardTemplate?: CardTemplateId;
   requestCardWithSignup?: boolean;
   pendingSubmit?: boolean;
@@ -898,6 +901,9 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [photoChoice, setPhotoChoice] = useState(
     initialDraft?.photoChoice || EDUCATOR_PORTRAITS.maleSenior,
   );
+  const [memberSignatureUrl, setMemberSignatureUrl] = useState(
+    initialDraft?.memberSignatureUrl || '',
+  );
   const [cardTemplate, setCardTemplate] = useState<CardTemplateId>(
     initialDraft?.cardTemplate || 'modele_2',
   );
@@ -933,6 +939,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         functionTitle,
         staffCategory,
         photoChoice,
+        memberSignatureUrl,
         cardTemplate,
         requestCardWithSignup,
         pendingSubmit: pendingAutoSubmit,
@@ -956,6 +963,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     functionTitle,
     staffCategory,
     photoChoice,
+    memberSignatureUrl,
     cardTemplate,
     requestCardWithSignup,
     pendingAutoSubmit,
@@ -1020,6 +1028,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     const safeFullName = `${safeLastName} ${safeFirstName}`.slice(0, 160);
     const safeActorName = (actor.displayName || actor.email || 'Adhérent SYNAPE-CI').slice(0, 120);
     const safePhotoUrl = sanitizePhotoUrlForFirestore(photoChoice, EDUCATOR_PORTRAITS.maleSenior);
+    const safeSignatureUrl = sanitizeOptionalSignatureUrlForFirestore(memberSignatureUrl);
     const cniKey = buildCniLockKey(cniNumber);
 
     try {
@@ -1059,6 +1068,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         phone: phone.trim().slice(0, 30),
         email: (email.trim() || actor.email || '').slice(0, 160),
         photoUrl: safePhotoUrl,
+        memberSignatureUrl: safeSignatureUrl,
         region: region.slice(0, 80),
         department: department.slice(0, 80),
         section: section.slice(0, 80),
@@ -1096,6 +1106,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
           establishment: establishment.trim().slice(0, 140),
           functionTitle: functionTitle.trim().slice(0, 80),
           photoUrl: safePhotoUrl,
+          memberSignatureUrl: safeSignatureUrl,
           cardTemplate,
           requestType: 'premiere_carte',
           status: 'en_attente',
@@ -1174,6 +1185,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       establishment: establishment || 'Collège Privé Le Progrès',
       functionTitle: functionTitle || staffCategory,
       photoUrl: photoChoice,
+      memberSignatureUrl,
       qrToken: submittedDossierId ? `DOSSIER-${submittedDossierId}` : 'QR-SYN-CI-APERCU',
       memberStatus: 'en_attente' as const,
       cardStatus: 'non_emise' as const,
@@ -1191,6 +1203,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       functionTitle,
       staffCategory,
       photoChoice,
+      memberSignatureUrl,
       settings,
     ],
   );
@@ -1489,6 +1502,9 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
 
           {/* Choix du portrait + Options Galerie & Caméra (fond gris clair intelligent) */}
           <PortraitSelectorField value={photoChoice} onChange={setPhotoChoice} />
+
+          {/* Signature du membre (tracé à l'écran ou image téléchargée) */}
+          <MemberSignatureField value={memberSignatureUrl} onChange={setMemberSignatureUrl} />
 
           {/* Choix de la carte & Demande officielle CR80 */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">

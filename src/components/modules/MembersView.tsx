@@ -422,6 +422,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     establishment: selectedMember.establishment,
                     functionTitle: selectedMember.functionTitle,
                     photoUrl: selectedMember.photoUrl,
+                    memberSignatureUrl: selectedMember.memberSignatureUrl,
                     qrToken: selectedMember.qrToken,
                     memberStatus: selectedMember.status,
                     cardStatus: selectedMember.cardStatus,

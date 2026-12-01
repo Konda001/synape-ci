@@ -138,12 +138,31 @@ function drawCoverImage(
   ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
+function drawContainImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  maxW: number,
+  maxH: number,
+) {
+  const safeW = Math.max(1, img.naturalWidth || img.width);
+  const safeH = Math.max(1, img.naturalHeight || img.height);
+  const scale = Math.min(maxW / safeW, maxH / safeH);
+  const drawW = safeW * scale;
+  const drawH = safeH * scale;
+  const dx = x + (maxW - drawW) / 2;
+  const dy = y + (maxH - drawH);
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+}
+
 async function renderFrontCanvas(
   data: CardPreviewData,
   template: CardTemplateId,
   logoImg: HTMLImageElement | null,
   photoImg: HTMLImageElement | null,
   qrImg: HTMLImageElement | null,
+  memberSigImg: HTMLImageElement | null,
 ): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
   canvas.width = CARD_W;
@@ -308,7 +327,7 @@ async function renderFrontCanvas(
       }
     });
 
-    // Bottom QR + Signatures
+    // Bottom QR + Signature du Membre (left/center)
     if (qrImg) {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(36, 456, 118, 118);
@@ -318,41 +337,46 @@ async function renderFrontCanvas(
       ctx.drawImage(qrImg, 42, 462, 106, 106);
     }
 
-    // Calligraphic signature + baseline + Official Stamp
-    drawSgSignatureCanvas(ctx, 178, 444, 215, 68);
-
-    ctx.fillStyle = '#111827';
-    ctx.font = 'italic 600 22px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('Signature SG', 184, 524);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.beginPath();
-    ctx.moveTo(184, 533);
-    ctx.lineTo(405, 533);
-    ctx.stroke();
-    ctx.fillStyle = '#475569';
-    drawElasticText(
-      ctx,
-      sgName,
-      184,
-      559,
-      230,
-      '500',
-      21,
-      '"Plus Jakarta Sans", sans-serif',
-    );
-    drawOfficialStampCanvas(ctx, stampModel, 466, 498, 126, sgName);
+    if (memberSigImg) {
+      ctx.save();
+      drawContainImage(ctx, memberSigImg, 188, 444, 240, 56);
+      ctx.restore();
+    }
 
     ctx.fillStyle = '#111827';
     ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('Signature du Membre', 690, 522);
+    ctx.fillText('Signature du Membre', 186, 522);
     ctx.strokeStyle = '#CBD5E1';
     ctx.beginPath();
-    ctx.moveTo(690, 533);
-    ctx.lineTo(965, 533);
+    ctx.moveTo(186, 533);
+    ctx.lineTo(465, 533);
     ctx.stroke();
     ctx.fillStyle = '#475569';
     ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('Titulaire', 888, 559);
+    ctx.fillText('Titulaire', 186, 559);
+
+    // Signature SG seule sous la photo + Tampon sur la signature passant légèrement sur la bordure bas de la photo + Nom complet SG rapproché en bas
+    const stampCenterX = px + pw / 2;
+    const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
+    const stampCenterY = isWideStamp ? 444 : 450;
+    const stampSize = isWideStamp ? 122 : 114;
+    const sgNameBaselineY = isWideStamp ? 518 : 532;
+
+    drawSgSignatureCanvas(ctx, stampCenterX - 102, 420, 204, 68);
+    drawOfficialStampCanvas(ctx, stampModel, stampCenterX, stampCenterY, stampSize, sgName);
+
+    ctx.fillStyle = '#111827';
+    drawElasticText(
+      ctx,
+      sgName,
+      stampCenterX,
+      sgNameBaselineY,
+      224,
+      '700',
+      22,
+      '"Plus Jakarta Sans", sans-serif',
+      'center',
+    );
 
     // Bottom Legal Strip
     const botGrad = ctx.createLinearGradient(0, 0, CARD_W, 0);
@@ -528,7 +552,7 @@ async function renderFrontCanvas(
     }
   });
 
-  // Bottom QR + Signatures
+  // Bottom QR + Signature du Membre (left/center)
   if (qrImg) {
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(36, 456, 118, 118);
@@ -538,41 +562,46 @@ async function renderFrontCanvas(
     ctx.drawImage(qrImg, 42, 462, 106, 106);
   }
 
-  // Calligraphic signature + baseline + Official Stamp
-  drawSgSignatureCanvas(ctx, 178, 444, 215, 68);
-
-  ctx.fillStyle = '#111827';
-  ctx.font = 'italic 600 22px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Signature SG', 184, 524);
-  ctx.strokeStyle = '#CBD5E1';
-  ctx.beginPath();
-  ctx.moveTo(184, 533);
-  ctx.lineTo(405, 533);
-  ctx.stroke();
-  ctx.fillStyle = '#475569';
-  drawElasticText(
-    ctx,
-    sgName,
-    184,
-    559,
-    230,
-    '500',
-    21,
-    '"Plus Jakarta Sans", sans-serif',
-  );
-  drawOfficialStampCanvas(ctx, stampModel, 466, 498, 126, sgName);
+  if (memberSigImg) {
+    ctx.save();
+    drawContainImage(ctx, memberSigImg, 188, 444, 240, 56);
+    ctx.restore();
+  }
 
   ctx.fillStyle = '#111827';
   ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Signature du Membre', 690, 522);
+  ctx.fillText('Signature du Membre', 186, 522);
   ctx.strokeStyle = '#CBD5E1';
   ctx.beginPath();
-  ctx.moveTo(690, 533);
-  ctx.lineTo(965, 533);
+  ctx.moveTo(186, 533);
+  ctx.lineTo(465, 533);
   ctx.stroke();
   ctx.fillStyle = '#475569';
   ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Titulaire', 888, 559);
+  ctx.fillText('Titulaire', 186, 559);
+
+  // Signature SG seule sous la photo + Tampon sur la signature passant légèrement sur la bordure bas de la photo + Nom complet SG rapproché en bas
+  const stampCenterX = px + pw / 2;
+  const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
+  const stampCenterY = isWideStamp ? 444 : 450;
+  const stampSize = isWideStamp ? 122 : 114;
+  const sgNameBaselineY = isWideStamp ? 518 : 532;
+
+  drawSgSignatureCanvas(ctx, stampCenterX - 102, 420, 204, 68);
+  drawOfficialStampCanvas(ctx, stampModel, stampCenterX, stampCenterY, stampSize, sgName);
+
+  ctx.fillStyle = '#111827';
+  drawElasticText(
+    ctx,
+    sgName,
+    stampCenterX,
+    sgNameBaselineY,
+    224,
+    '700',
+    22,
+    '"Plus Jakarta Sans", sans-serif',
+    'center',
+  );
 
   // Bottom Charcoal Legal Strip
   ctx.fillStyle = '#111827';
@@ -816,14 +845,15 @@ export async function renderPrintableCardSheetCanvas(
     color: { dark: '#111827', light: '#FFFFFF' },
   });
 
-  const [logoImg, photoImg, qrImg] = await Promise.all([
+  const [logoImg, photoImg, qrImg, memberSigImg] = await Promise.all([
     loadImageSafe(OFFICIAL_LOGO_URL),
     loadImageSafe(resolveAssetUrl(data.photoUrl)),
     loadImageSafe(qrUrl),
+    loadImageSafe(resolveAssetUrl(data.memberSignatureUrl || '')),
   ]);
 
   const [frontCanvas, backCanvas] = await Promise.all([
-    renderFrontCanvas(data, template, logoImg, photoImg, qrImg),
+    renderFrontCanvas(data, template, logoImg, photoImg, qrImg, memberSigImg),
     renderBackCanvas(data, template, logoImg),
   ]);
 

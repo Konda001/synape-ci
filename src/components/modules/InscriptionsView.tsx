@@ -6,6 +6,7 @@ import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   buildCniLockKey,
   resolveAuthorizedUidsForRegion,
+  sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
 } from '../../lib/memberFirebaseHelpers';
 import {
@@ -22,6 +23,7 @@ import {
   StaffCategory,
   UserAccount,
 } from '../../types/synapeci';
+import { MemberSignatureField } from '../ui/MemberSignatureField';
 import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 
 interface InscriptionsViewProps {
@@ -68,6 +70,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const [functionTitle, setFunctionTitle] = useState('');
   const [staffCategory, setStaffCategory] = useState<StaffCategory>('Enseignant du secondaire');
   const [photoChoice, setPhotoChoice] = useState<string>(EDUCATOR_PORTRAITS.maleSenior);
+  const [memberSignatureUrl, setMemberSignatureUrl] = useState<string>('');
   const [cardTemplate, setCardTemplate] = useState<CardTemplateId>('modele_2');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -131,6 +134,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     const cardReqId = `req-card-${nowTs}`;
     const logId = `log-ins-${nowTs}`;
     const safePhotoUrl = sanitizePhotoUrlForFirestore(photoChoice, EDUCATOR_PORTRAITS.maleSenior);
+    const safeSignatureUrl = sanitizeOptionalSignatureUrlForFirestore(memberSignatureUrl);
     const cniKey = buildCniLockKey(cniNumber);
 
     try {
@@ -168,6 +172,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         phone: phone.trim(),
         email: email.trim(),
         photoUrl: safePhotoUrl,
+        memberSignatureUrl: safeSignatureUrl,
         region,
         department,
         section,
@@ -204,6 +209,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         establishment: establishment.trim().slice(0, 140),
         functionTitle: functionTitle.trim().slice(0, 80),
         photoUrl: safePhotoUrl,
+        memberSignatureUrl: safeSignatureUrl,
         cardTemplate,
         requestType: 'premiere_carte',
         status: 'en_attente',
@@ -237,6 +243,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       setEmail('');
       setEstablishment('');
       setFunctionTitle('');
+      setMemberSignatureUrl('');
       setFeedback({
         type: 'ok',
         text: "Dossier d'adhésion et demande de carte enregistrés en attente de validation. Aucune carte ne sera produite avant contrôle.",
@@ -292,6 +299,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         establishment: member.establishment,
         functionTitle: member.functionTitle,
         photoUrl: member.photoUrl,
+        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
         memberStatus: 'actif',
         cardStatus: 'a_produire',
         cardTemplate: preferredTemplate,
@@ -309,6 +317,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
           matricule,
           status: 'en_production',
           photoUrl: member.photoUrl,
+          memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
           processedBy: currentUser.displayName,
           authorizedUids,
           updatedAt: serverTimestamp(),
@@ -676,6 +685,9 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
           {/* Photo ID Selector + Gallery & Camera (Smart Light-Gray Backdrop) */}
           <PortraitSelectorField value={photoChoice} onChange={setPhotoChoice} />
+
+          {/* Member Signature Selector (Draw on Screen or Upload Image) */}
+          <MemberSignatureField value={memberSignatureUrl} onChange={setMemberSignatureUrl} />
 
           {/* Preferred Card Model Selector */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">

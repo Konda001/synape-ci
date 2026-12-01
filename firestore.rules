@@ -142,7 +142,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'matricule', 'firstName', 'lastName', 'gender', 'dateOfBirth',
-        'cniNumber', 'phone', 'email', 'photoUrl', 'region', 'department',
+        'cniNumber', 'phone', 'email', 'photoUrl', 'memberSignatureUrl', 'region', 'department',
         'section', 'establishment', 'functionTitle', 'staffCategory',
         'status', 'cardStatus', 'cardTemplate', 'cardRequested', 'qrToken',
         'rejectionReason', 'createdBy', 'authorizedUids', 'createdAt',
@@ -158,6 +158,7 @@ service cloud.firestore {
       isStringBounded(data.phone, 6, 30) &&
       isStringBounded(data.email, 0, 160) &&
       isSafePhotoUrl(data.photoUrl) &&
+      (!('memberSignatureUrl' in data) || isSafePhotoUrl(data.memberSignatureUrl)) &&
       isStringBounded(data.region, 2, 80) &&
       isStringBounded(data.department, 2, 80) &&
       isStringBounded(data.section, 2, 80) &&
@@ -195,7 +196,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'qrToken', 'matricule', 'fullName', 'region', 'section',
-        'establishment', 'functionTitle', 'photoUrl', 'memberStatus',
+        'establishment', 'functionTitle', 'photoUrl', 'memberSignatureUrl', 'memberStatus',
         'cardStatus', 'cardTemplate', 'ownerUid', 'issuedAt', 'expiresAt', 'updatedAt'
       ]) &&
       isValidId(data.qrToken) &&
@@ -206,6 +207,7 @@ service cloud.firestore {
       isStringBounded(data.establishment, 2, 140) &&
       isStringBounded(data.functionTitle, 2, 80) &&
       isSafePhotoUrl(data.photoUrl) &&
+      (!('memberSignatureUrl' in data) || isSafePhotoUrl(data.memberSignatureUrl)) &&
       data.memberStatus in ['en_attente', 'actif', 'suspendu', 'radie', 'rejete'] &&
       data.cardStatus in ['non_emise', 'a_produire', 'produite', 'distribuee', 'revoquee'] &&
       (!('cardTemplate' in data) || data.cardTemplate in ['modele_1', 'modele_2']) &&
@@ -224,7 +226,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'memberId', 'matricule', 'fullName', 'region', 'section',
-        'establishment', 'functionTitle', 'photoUrl', 'cardTemplate',
+        'establishment', 'functionTitle', 'photoUrl', 'memberSignatureUrl', 'cardTemplate',
         'requestType', 'status', 'notes', 'rejectionReason',
         'requestedBy', 'authorizedUids', 'processedBy', 'createdAt', 'updatedAt'
       ]) &&
@@ -237,6 +239,7 @@ service cloud.firestore {
       isStringBounded(data.establishment, 2, 140) &&
       isStringBounded(data.functionTitle, 2, 80) &&
       isSafePhotoUrl(data.photoUrl) &&
+      (!('memberSignatureUrl' in data) || isSafePhotoUrl(data.memberSignatureUrl)) &&
       data.cardTemplate in ['modele_1', 'modele_2'] &&
       data.requestType in ['premiere_carte', 'renouvellement', 'duplicata_perte'] &&
       data.status in ['en_attente', 'en_production', 'prete', 'remise', 'rejetee'] &&
@@ -540,8 +543,8 @@ service cloud.firestore {
             existing().createdBy in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'cardStatus', 'cardTemplate', 'cardRequested', 'photoUrl',
-              'matricule', 'qrToken', 'rejectionReason', 'validatedBy', 'validatedAt',
-              'authorizedUids', 'updatedAt'
+              'memberSignatureUrl', 'matricule', 'qrToken', 'rejectionReason',
+              'validatedBy', 'validatedAt', 'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
@@ -561,7 +564,7 @@ service cloud.firestore {
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'phone', 'email', 'establishment', 'functionTitle', 'photoUrl',
-              'cardTemplate', 'cardRequested', 'authorizedUids', 'updatedAt'
+              'memberSignatureUrl', 'cardTemplate', 'cardRequested', 'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
@@ -572,7 +575,8 @@ service cloud.firestore {
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'phone', 'email', 'establishment', 'functionTitle', 'photoUrl',
-              'cardTemplate', 'cardRequested', 'rejectionReason', 'authorizedUids', 'updatedAt'
+              'memberSignatureUrl', 'cardTemplate', 'cardRequested', 'rejectionReason',
+              'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
@@ -582,7 +586,7 @@ service cloud.firestore {
             existing().cardStatus in ['non_emise', 'a_produire', 'revoquee'] &&
             incoming().cardStatus == existing().cardStatus &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'photoUrl', 'cardTemplate', 'cardRequested', 'updatedAt'
+              'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'cardRequested', 'updatedAt'
             ])
           ) ||
           (
@@ -622,8 +626,8 @@ service cloud.firestore {
             (isNationalAdmin() || isRegionalOfficer() || isCardOperator()) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'fullName', 'region', 'section', 'establishment', 'functionTitle',
-              'photoUrl', 'memberStatus', 'cardStatus', 'cardTemplate', 'ownerUid',
-              'issuedAt', 'expiresAt', 'updatedAt'
+              'photoUrl', 'memberSignatureUrl', 'memberStatus', 'cardStatus', 'cardTemplate',
+              'ownerUid', 'issuedAt', 'expiresAt', 'updatedAt'
             ])
           ) ||
           (
@@ -634,7 +638,7 @@ service cloud.firestore {
             incoming().memberStatus == existing().memberStatus &&
             incoming().cardStatus == existing().cardStatus &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'photoUrl', 'cardTemplate', 'updatedAt'
+              'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'updatedAt'
             ])
           )
         );
@@ -701,15 +705,15 @@ service cloud.firestore {
             ) &&
             existing().requestedBy in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'matricule', 'cardTemplate', 'photoUrl', 'rejectionReason',
-              'processedBy', 'authorizedUids', 'updatedAt'
+              'status', 'matricule', 'cardTemplate', 'photoUrl', 'memberSignatureUrl',
+              'rejectionReason', 'processedBy', 'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
             isCardOperator() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'cardTemplate', 'photoUrl', 'rejectionReason',
-              'processedBy', 'updatedAt'
+              'status', 'cardTemplate', 'photoUrl', 'memberSignatureUrl',
+              'rejectionReason', 'processedBy', 'updatedAt'
             ])
           ) ||
           (
@@ -718,7 +722,7 @@ service cloud.firestore {
             incoming().status == 'en_attente' &&
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'photoUrl', 'cardTemplate', 'notes', 'authorizedUids', 'updatedAt'
+              'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'notes', 'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
@@ -726,7 +730,7 @@ service cloud.firestore {
             existing().status == 'en_production' &&
             incoming().status == 'en_production' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'photoUrl', 'cardTemplate', 'updatedAt'
+              'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'updatedAt'
             ])
           )
         );

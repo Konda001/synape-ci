@@ -23,6 +23,7 @@ export interface CardPreviewData {
   establishment: string;
   functionTitle: string;
   photoUrl: string;
+  memberSignatureUrl?: string;
   qrToken: string;
   memberStatus: MemberStatus;
   cardStatus: CardStatus;
@@ -77,10 +78,13 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
 }) => {
   const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
   const stampModel = resolveStampModel(data.stampModel);
-  const stampBoxClass =
-    stampModel === 'tampon_2' || stampModel === 'tampon_4'
-      ? 'w-[70px] h-[44px]'
-      : 'w-[54px] h-[54px]';
+  const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
+  const stampBoxClass = isWideStamp
+    ? 'w-[62px] h-[39px] sm:w-[68px] sm:h-[43px]'
+    : 'w-[48px] h-[48px] sm:w-[54px] sm:h-[54px]';
+  const sigZoneClass = isWideStamp
+    ? 'h-[31px] sm:h-[34px]'
+    : 'h-[38px] sm:h-[44px]';
 
   if (template === 'modele_2') {
     const displayDrena = data.section
@@ -124,33 +128,54 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
             </span>
           </div>
 
-          {/* Right Overlapping Portrait */}
-          <div className="absolute right-3 top-2 w-[90px] h-[108px] rounded bg-white p-1 border border-slate-200 shadow-md z-20">
-            <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
-              {data.photoUrl ? (
-                <img
-                  src={resolveAssetUrl(data.photoUrl)}
-                  alt={data.fullName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+          {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name */}
+          <div className="absolute right-2.5 top-1.5 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
+            <div className="w-[82px] h-[88px] sm:w-[90px] sm:h-[98px] rounded bg-white p-1 border border-slate-200 shadow-md relative z-10 shrink-0">
+              <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
+                {data.photoUrl ? (
+                  <img
+                    src={resolveAssetUrl(data.photoUrl)}
+                    alt={data.fullName}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400">
+                    Photo
+                  </div>
+                )}
+                {isRevoked && (
+                  <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
+                    <span className="text-[9px] font-bold text-white -rotate-12 border border-white px-1">
+                      RÉVOQUÉE
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Signature seule sous le tampon + Tampon chevauchant légèrement la bordure bas de la photo */}
+            <div className={`relative w-full ${sigZoneClass} flex items-center justify-center shrink-0`}>
+              <div className="w-[84px] sm:w-[92px] h-[28px] sm:h-[32px] pointer-events-none relative z-10">
+                <SgSignatureSvg name={sgName} className="w-full h-full" />
+              </div>
+              <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 -rotate-6 opacity-90 z-20">
+                <OfficialStampSvg
+                  model={stampModel}
+                  secretaryName={sgName}
+                  className={stampBoxClass}
                 />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400">
-                  Photo
-                </div>
-              )}
-              {isRevoked && (
-                <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
-                  <span className="text-[9px] font-bold text-white -rotate-12 border border-white px-1">
-                    RÉVOQUÉE
-                  </span>
-                </div>
-              )}
+              </div>
+            </div>
+
+            {/* Nom complet du Secrétaire Général National rapproché en bas du tampon */}
+            <div className="w-[94px] sm:w-[100px] mt-[1px] text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center relative z-20">
+              <ElasticCardText align="center" text={sgName} />
             </div>
           </div>
 
           {/* Middle Body Rows */}
-          <div className="relative z-10 pr-[106px] pt-1 pb-0.5 space-y-1">
+          <div className="relative z-10 pr-[104px] pt-1 pb-0.5 space-y-1">
             {/* Orange-to-transparent N° Ribbon */}
             <div
               className="px-3.5 py-0.5 text-[11.5px] font-bold text-white flex items-baseline gap-1"
@@ -192,10 +217,10 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
             </div>
           </div>
 
-          {/* Bottom QR + Signatures */}
-          <div className="relative z-20 px-3.5 pb-1 flex items-end justify-between gap-2">
+          {/* Bottom QR + Signature du Membre */}
+          <div className="relative z-10 px-3.5 pr-[104px] pb-1 flex items-end justify-between gap-2">
             <div className="flex items-end gap-3">
-              <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1.5">
+              <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1">
                 {qrDataUrl ? (
                   <img
                     src={qrDataUrl}
@@ -209,31 +234,20 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
                 )}
               </div>
 
-              <div className="relative pb-0.5 pr-12">
-                <div className="h-[30px] w-[108px] -mb-2.5 ml-0.5 pointer-events-none relative z-10">
-                  <SgSignatureSvg name={sgName} className="w-full h-full" />
-                </div>
-                <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 relative z-10">
-                  Signature SG
-                </div>
-                <div className="w-[126px] text-[9.5px] font-medium text-slate-600 mt-0.5 flex">
-                  <ElasticCardText text={sgName} />
-                </div>
-                <div className="pointer-events-none absolute right-[-4px] bottom-[1px] -rotate-6 opacity-85 z-20">
-                  <OfficialStampSvg
-                    model={stampModel}
-                    secretaryName={sgName}
-                    className={stampBoxClass}
+              <div className="pb-0.5 text-left relative">
+                {data.memberSignatureUrl && (
+                  <img
+                    src={resolveAssetUrl(data.memberSignatureUrl)}
+                    alt="Signature du membre"
+                    referrerPolicy="no-referrer"
+                    className="h-[24px] max-w-[125px] object-contain object-left -mb-0.5 mix-blend-multiply pointer-events-none select-none"
                   />
+                )}
+                <div className="text-[10.5px] sm:text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 whitespace-nowrap">
+                  Signature du Membre
                 </div>
+                <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
               </div>
-            </div>
-
-            <div className="pb-0.5 pr-1 text-right">
-              <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
-                Signature du Membre
-              </div>
-              <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
             </div>
           </div>
         </div>
@@ -300,28 +314,49 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </span>
         </div>
 
-        {/* Right Overlapping Portrait */}
-        <div className="absolute right-2.5 top-1.5 w-[88px] h-[106px] rounded bg-white p-1 border border-slate-300 shadow-md z-20">
-          <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
-            {data.photoUrl ? (
-              <img
-                src={resolveAssetUrl(data.photoUrl)}
-                alt={data.fullName}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
+        {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name */}
+        <div className="absolute right-2.5 top-1.5 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
+          <div className="w-[82px] h-[88px] sm:w-[88px] sm:h-[96px] rounded bg-white p-1 border border-slate-300 shadow-md relative z-10 shrink-0">
+            <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
+              {data.photoUrl ? (
+                <img
+                  src={resolveAssetUrl(data.photoUrl)}
+                  alt={data.fullName}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400">
+                  Photo
+                </div>
+              )}
+              {isRevoked && (
+                <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
+                  <span className="text-[9px] font-bold text-white -rotate-12 border border-white px-1">
+                    RÉVOQUÉE
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Signature seule sous le tampon + Tampon chevauchant légèrement la bordure bas de la photo */}
+          <div className={`relative w-full ${sigZoneClass} flex items-center justify-center shrink-0`}>
+            <div className="w-[84px] sm:w-[92px] h-[28px] sm:h-[32px] pointer-events-none relative z-10">
+              <SgSignatureSvg name={sgName} className="w-full h-full" />
+            </div>
+            <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 -rotate-6 opacity-90 z-20">
+              <OfficialStampSvg
+                model={stampModel}
+                secretaryName={sgName}
+                className={stampBoxClass}
               />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400">
-                Photo
-              </div>
-            )}
-            {isRevoked && (
-              <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
-                <span className="text-[9px] font-bold text-white -rotate-12 border border-white px-1">
-                  RÉVOQUÉE
-                </span>
-              </div>
-            )}
+            </div>
+          </div>
+
+          {/* Nom complet du Secrétaire Général National rapproché en bas du tampon */}
+          <div className="w-[94px] sm:w-[100px] mt-[1px] text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center relative z-20">
+            <ElasticCardText align="center" text={sgName} />
           </div>
         </div>
 
@@ -368,9 +403,9 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </div>
         </div>
 
-        {/* Bottom QR + Signatures */}
-        <div className="relative z-20 px-3.5 pb-1 flex items-end justify-between gap-2">
-          <div className="flex items-end gap-2.5">
+        {/* Bottom QR + Signature du Membre */}
+        <div className="relative z-10 px-3.5 pr-[104px] pb-1 flex items-end justify-between gap-2">
+          <div className="flex items-end gap-3">
             <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1">
               {qrDataUrl ? (
                 <img
@@ -385,31 +420,20 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
               )}
             </div>
 
-            <div className="relative pb-0.5 pr-12">
-              <div className="h-[30px] w-[108px] -mb-2.5 ml-0.5 pointer-events-none relative z-10">
-                <SgSignatureSvg name={sgName} className="w-full h-full" />
-              </div>
-              <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 relative z-10">
-                Signature SG
-              </div>
-              <div className="w-[126px] text-[9.5px] font-medium text-slate-600 mt-0.5 flex">
-                <ElasticCardText text={sgName} />
-              </div>
-              <div className="pointer-events-none absolute right-[-4px] bottom-[1px] -rotate-6 opacity-85 z-20">
-                <OfficialStampSvg
-                  model={stampModel}
-                  secretaryName={sgName}
-                  className={stampBoxClass}
+            <div className="pb-0.5 text-left relative">
+              {data.memberSignatureUrl && (
+                <img
+                  src={resolveAssetUrl(data.memberSignatureUrl)}
+                  alt="Signature du membre"
+                  referrerPolicy="no-referrer"
+                  className="h-[24px] max-w-[125px] object-contain object-left -mb-0.5 mix-blend-multiply pointer-events-none select-none"
                 />
+              )}
+              <div className="text-[10.5px] sm:text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 whitespace-nowrap">
+                Signature du Membre
               </div>
+              <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
             </div>
-          </div>
-
-          <div className="pb-0.5 pr-1 text-right">
-            <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
-              Signature du Membre
-            </div>
-            <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
           </div>
         </div>
       </div>

@@ -12,6 +12,7 @@ import {
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import { sanitizeOptionalSignatureUrlForFirestore } from '../../lib/memberFirebaseHelpers';
 import { downloadCardSheetPdf, downloadCardSheetPng } from '../../lib/cardPrintExport';
 import {
   canRevokeCards,
@@ -111,6 +112,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
           cardStatus: nextCardStatus,
           cardTemplate: template,
           photoUrl: member.photoUrl,
+          memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
           updatedAt: serverTimestamp(),
         });
       }
@@ -136,6 +138,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
             status: matchingReqStatus,
             cardTemplate: template,
             photoUrl: member.photoUrl,
+            memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
             processedBy: currentUser.displayName,
             ...(matchingReqStatus === 'rejetee'
               ? { rejectionReason: 'Carte révoquée par décision syndicale' }
@@ -202,6 +205,9 @@ export const CartesView: React.FC<CartesViewProps> = ({
               cardStatus: mappedCardStatus,
               cardTemplate: req.cardTemplate,
               photoUrl: linkedMember.photoUrl,
+              memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(
+                linkedMember.memberSignatureUrl,
+              ),
               updatedAt: serverTimestamp(),
             });
           }
@@ -242,6 +248,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
         establishment: selectedMember.establishment,
         functionTitle: selectedMember.functionTitle,
         photoUrl: selectedMember.photoUrl,
+        memberSignatureUrl: selectedMember.memberSignatureUrl,
         qrToken: selectedMember.qrToken,
         memberStatus: selectedMember.status,
         cardStatus: selectedMember.cardStatus,

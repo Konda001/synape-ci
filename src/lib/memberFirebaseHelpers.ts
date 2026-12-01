@@ -45,6 +45,18 @@ export function sanitizePhotoUrlForFirestore(photoUrl: string, fallbackUrl: stri
   return fallbackUrl.slice(0, MAX_FIRESTORE_PHOTO_LENGTH);
 }
 
+export function sanitizeOptionalSignatureUrlForFirestore(sigUrl?: string): string {
+  const trimmed = (sigUrl || '').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.length <= MAX_FIRESTORE_PHOTO_LENGTH &&
+    SAFE_PHOTO_URL_PATTERNS.some((re) => re.test(trimmed))
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
 /**
  * Resolves the authorized officer UIDs for a given region from /officer_routing/*
  * so newly submitted dossiers and card requests appear immediately in the dashboards
