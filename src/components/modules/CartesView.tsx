@@ -246,6 +246,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
         memberStatus: selectedMember.status,
         cardStatus: selectedMember.cardStatus,
         secretaryGeneral: settings?.secretaryGeneral,
+        stampModel: settings?.stampModel,
         headquarters: settings?.headquarters,
       }
     : null;

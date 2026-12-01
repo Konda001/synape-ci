@@ -50,6 +50,8 @@ import {
   MemberDossier,
   NavSectionId,
   PlatformSettings,
+  resolveSecretaryGeneralName,
+  resolveStampModel,
   SiteShowcaseConfig,
   StaffCategory,
   StructureUnit,
@@ -186,7 +188,8 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
     const base = PUBLIC_DEMO_VERIFICATION_CARDS[selectedDemoIdx] || PUBLIC_DEMO_VERIFICATION_CARDS[0];
     return {
       ...base,
-      secretaryGeneral: settings?.secretaryGeneral || 'KOFFI Brou Sylvain',
+      secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
+      stampModel: resolveStampModel(settings?.stampModel),
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
     };
   }, [selectedDemoIdx, settings]);
@@ -684,7 +687,7 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs space-y-1.5 shrink-0">
           <div className="font-bold text-[#111827]">Secrétariat Général National</div>
           <div className="text-slate-700 font-medium">
-            {settings?.secretaryGeneral || 'KOFFI Brou Sylvain'}
+            {resolveSecretaryGeneralName(settings?.secretaryGeneral)}
           </div>
           <div className="flex items-center gap-2 text-slate-500">
             <Phone className="w-3.5 h-3.5 text-[#0E7C3A]" />
@@ -1174,7 +1177,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       qrToken: submittedDossierId ? `DOSSIER-${submittedDossierId}` : 'QR-SYN-CI-APERCU',
       memberStatus: 'en_attente' as const,
       cardStatus: 'non_emise' as const,
-      secretaryGeneral: settings?.secretaryGeneral || 'KOFFI Brou Sylvain',
+      secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
+      stampModel: resolveStampModel(settings?.stampModel),
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
     }),
     [

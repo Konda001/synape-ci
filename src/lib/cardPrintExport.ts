@@ -2,6 +2,8 @@ import QRCode from 'qrcode';
 import { resolveAssetUrl } from './assetUrl';
 import { OFFICIAL_LOGO_URL } from '../components/ui/SynapeciCrest';
 import { CardPreviewData, CardTemplateId } from '../components/three/MemberCard3D';
+import { drawOfficialStampCanvas, drawSgSignatureCanvas } from './cardCanvasStamp';
+import { resolveSecretaryGeneralName, resolveStampModel } from '../types/synapeci';
 
 const CARD_W = 1011; // 85.6mm at 300 DPI
 const CARD_H = 638; // 53.98mm at 300 DPI
@@ -160,6 +162,9 @@ async function renderFrontCanvas(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, CARD_W, CARD_H);
 
+  const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
+  const stampModel = resolveStampModel(data.stampModel);
+
   if (template === 'modele_2') {
     const displayDrena = data.section
       ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
@@ -313,25 +318,29 @@ async function renderFrontCanvas(
       ctx.drawImage(qrImg, 42, 462, 106, 106);
     }
 
+    // Calligraphic signature + baseline + Official Stamp
+    drawSgSignatureCanvas(ctx, 178, 444, 215, 68);
+
     ctx.fillStyle = '#111827';
-    ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('Signature SG', 184, 522);
+    ctx.font = 'italic 600 22px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('Signature SG', 184, 524);
     ctx.strokeStyle = '#CBD5E1';
     ctx.beginPath();
     ctx.moveTo(184, 533);
-    ctx.lineTo(420, 533);
+    ctx.lineTo(405, 533);
     ctx.stroke();
     ctx.fillStyle = '#475569';
     drawElasticText(
       ctx,
-      data.secretaryGeneral || 'KOFFI Brou Sylvain',
+      sgName,
       184,
       559,
-      265,
+      230,
       '500',
       21,
       '"Plus Jakarta Sans", sans-serif',
     );
+    drawOfficialStampCanvas(ctx, stampModel, 466, 498, 126, sgName);
 
     ctx.fillStyle = '#111827';
     ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
@@ -529,25 +538,29 @@ async function renderFrontCanvas(
     ctx.drawImage(qrImg, 42, 462, 106, 106);
   }
 
+  // Calligraphic signature + baseline + Official Stamp
+  drawSgSignatureCanvas(ctx, 178, 444, 215, 68);
+
   ctx.fillStyle = '#111827';
-  ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Signature SG', 184, 522);
+  ctx.font = 'italic 600 22px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText('Signature SG', 184, 524);
   ctx.strokeStyle = '#CBD5E1';
   ctx.beginPath();
   ctx.moveTo(184, 533);
-  ctx.lineTo(420, 533);
+  ctx.lineTo(405, 533);
   ctx.stroke();
   ctx.fillStyle = '#475569';
   drawElasticText(
     ctx,
-    data.secretaryGeneral || 'KOFFI Brou Sylvain',
+    sgName,
     184,
     559,
-    265,
+    230,
     '500',
     21,
     '"Plus Jakarta Sans", sans-serif',
   );
+  drawOfficialStampCanvas(ctx, stampModel, 466, 498, 126, sgName);
 
   ctx.fillStyle = '#111827';
   ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';

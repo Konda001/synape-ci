@@ -195,12 +195,43 @@ export interface AuditLog {
   createdAt?: unknown;
 }
 
+export type StampModelId =
+  | 'tampon_1'
+  | 'tampon_2'
+  | 'tampon_3'
+  | 'tampon_4'
+  | 'tampon_5';
+
+export const OFFICIAL_SG_DEFAULT_NAME = 'YOBOUE Kouakou';
+
+export function resolveSecretaryGeneralName(name?: string | null): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'koffi brou sylvain') {
+    return OFFICIAL_SG_DEFAULT_NAME;
+  }
+  return trimmed;
+}
+
+export function resolveStampModel(stamp?: string | null): StampModelId {
+  if (
+    stamp === 'tampon_1' ||
+    stamp === 'tampon_2' ||
+    stamp === 'tampon_3' ||
+    stamp === 'tampon_4' ||
+    stamp === 'tampon_5'
+  ) {
+    return stamp;
+  }
+  return 'tampon_1';
+}
+
 export interface PlatformSettings {
   id: string;
   unionName: string;
   acronym: string;
   headquarters: string;
   secretaryGeneral: string;
+  stampModel?: StampModelId;
   matriculePrefix: string;
   cardValidityYears: number;
   annualDuesFcfa: number;

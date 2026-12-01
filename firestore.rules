@@ -361,7 +361,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'unionName', 'acronym', 'headquarters', 'secretaryGeneral',
-        'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
+        'stampModel', 'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
         'cotisationsEnabled', 'strictDuplicateCheck', 'updatedBy', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
@@ -369,6 +369,7 @@ service cloud.firestore {
       isStringBounded(data.acronym, 2, 32) &&
       isStringBounded(data.headquarters, 2, 160) &&
       isStringBounded(data.secretaryGeneral, 2, 120) &&
+      (!('stampModel' in data) || data.stampModel in ['tampon_1', 'tampon_2', 'tampon_3', 'tampon_4', 'tampon_5']) &&
       isStringBounded(data.matriculePrefix, 2, 20) &&
       data.cardValidityYears is number &&
       data.cardValidityYears >= 1 &&
@@ -903,7 +904,7 @@ service cloud.firestore {
         isSecretaryGeneral() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'unionName', 'acronym', 'headquarters', 'secretaryGeneral',
-          'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
+          'stampModel', 'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
           'cotisationsEnabled', 'strictDuplicateCheck', 'updatedBy', 'updatedAt'
         ]);
 

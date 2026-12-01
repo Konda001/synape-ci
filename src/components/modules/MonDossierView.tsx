@@ -585,6 +585,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                         memberStatus: member.status,
                         cardStatus: member.cardStatus,
                         secretaryGeneral: settings?.secretaryGeneral,
+                        stampModel: settings?.stampModel,
                         headquarters: settings?.headquarters,
                       }}
                     />

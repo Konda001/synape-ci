@@ -426,6 +426,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     memberStatus: selectedMember.status,
                     cardStatus: selectedMember.cardStatus,
                     secretaryGeneral: settings?.secretaryGeneral,
+                    stampModel: settings?.stampModel,
                     headquarters: settings?.headquarters,
                   }}
                 />

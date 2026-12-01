@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   AlertTriangle,
+  Check,
   CheckCircle2,
   Globe,
   Image as ImageIcon,
   MessageSquare,
+  PenTool,
   RotateCcw,
   Save,
   Send,
@@ -26,10 +29,18 @@ import {
 import {
   MemberDossier,
   PlatformSettings,
+  resolveSecretaryGeneralName,
+  resolveStampModel,
   SiteShowcaseConfig,
   SmsCampaign,
+  StampModelId,
   UserAccount,
 } from '../../types/synapeci';
+import {
+  OfficialStampSvg,
+  SgSignatureSvg,
+  STAMP_MODELS_META,
+} from '../ui/OfficialStampSvg';
 
 interface ParametresViewProps {
   settings: PlatformSettings | null;
@@ -127,7 +138,10 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
     settings?.headquarters || 'Cocody, Abidjan — Immeuble Éducation Privée',
   );
   const [secretaryGeneral, setSecretaryGeneral] = useState(
-    settings?.secretaryGeneral || 'KOFFI Brou Sylvain',
+    resolveSecretaryGeneralName(settings?.secretaryGeneral),
+  );
+  const [stampModel, setStampModel] = useState<StampModelId>(
+    resolveStampModel(settings?.stampModel),
   );
   const [matriculePrefix, setMatriculePrefix] = useState(
     settings?.matriculePrefix || 'SYN-CI',
@@ -152,7 +166,8 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
     setUnionName(settings.unionName);
     setAcronym(settings.acronym);
     setHeadquarters(settings.headquarters);
-    setSecretaryGeneral(settings.secretaryGeneral);
+    setSecretaryGeneral(resolveSecretaryGeneralName(settings.secretaryGeneral));
+    setStampModel(resolveStampModel(settings.stampModel));
     setMatriculePrefix(settings.matriculePrefix);
     setCardValidityYears(String(settings.cardValidityYears));
     setAnnualDuesFcfa(String(settings.annualDuesFcfa));
@@ -312,7 +327,8 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         unionName: unionName.trim().slice(0, 160),
         acronym: acronym.trim().slice(0, 32),
         headquarters: headquarters.trim().slice(0, 160),
-        secretaryGeneral: secretaryGeneral.trim().slice(0, 120),
+        secretaryGeneral: resolveSecretaryGeneralName(secretaryGeneral).slice(0, 120),
+        stampModel: resolveStampModel(stampModel),
         matriculePrefix: matriculePrefix.trim().toUpperCase().slice(0, 20),
         cardValidityYears: Math.max(1, Math.min(10, Number(cardValidityYears) || 3)),
         annualDuesFcfa: Math.max(0, Math.min(1000000, Number(annualDuesFcfa) || 12000)),
@@ -326,7 +342,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         action: 'MISE_A_JOUR_PARAMETRES',
         targetType: 'parametre',
         targetId: 'national',
-        summary: `Configuration nationale mise à jour (SG: ${secretaryGeneral.trim()}, Cotisations: ${cotisationsEnabled ? 'activées' : 'désactivées'}).`.slice(
+        summary: `Configuration nationale mise à jour (SG: ${resolveSecretaryGeneralName(secretaryGeneral)}, Cachet: ${stampModel}, Cotisations: ${cotisationsEnabled ? 'activées' : 'désactivées'}).`.slice(
           0,
           300,
         ),
@@ -432,7 +448,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
             Paramètres — Site vitrine, Registre &amp; Communication SMS
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Administration complète réservée au Secrétaire Général National ({settings?.secretaryGeneral || 'KOFFI Brou Sylvain'})
+            Administration complète réservée au Secrétaire Général National ({resolveSecretaryGeneralName(settings?.secretaryGeneral)})
           </p>
         </div>
 
@@ -1170,6 +1186,103 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
                 onChange={(e) => setAnnualDuesFcfa(e.target.value)}
                 className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg disabled:bg-slate-50"
               />
+            </div>
+          </div>
+
+          {/* Signature & 5 Modèles de Tampons Officiels */}
+          <div className="pt-5 border-t border-slate-200 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#111827] flex items-center gap-2">
+                  <Award className="w-4 h-4 text-[#0E7C3A]" />
+                  Signature &amp; Choix du Cachet officiel du Secrétaire Général National
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sélectionnez l&apos;un des 5 modèles de tampons officiels qui sera apposé avec la
+                  signature de <strong>{resolveSecretaryGeneralName(secretaryGeneral)}</strong> sur
+                  toutes les cartes syndicales (aperçu 3D, PDF &amp; PNG).
+                </p>
+              </div>
+
+              {/* Aperçu combiné Signature + Tampon actif */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex items-center gap-4 shrink-0">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                    <PenTool className="w-3 h-3 text-[#0F2952]" />
+                    Signature SG active
+                  </div>
+                  <div className="w-28 h-10 -mb-1">
+                    <SgSignatureSvg name={secretaryGeneral} className="w-full h-full" />
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-800 border-t border-slate-300 pt-0.5">
+                    {resolveSecretaryGeneralName(secretaryGeneral)}
+                  </div>
+                </div>
+                <div className="h-14 w-px bg-slate-200" />
+                <div className="flex flex-col items-center">
+                  <OfficialStampSvg
+                    model={stampModel}
+                    secretaryName={secretaryGeneral}
+                    className={
+                      stampModel === 'tampon_2' || stampModel === 'tampon_4'
+                        ? 'w-20 h-14'
+                        : 'w-14 h-14'
+                    }
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {STAMP_MODELS_META.map((meta) => {
+                const isSelected = stampModel === meta.id;
+                const isWide = meta.id === 'tampon_2' || meta.id === 'tampon_4';
+                return (
+                  <button
+                    key={meta.id}
+                    type="button"
+                    disabled={!hasFullSgAccess}
+                    onClick={() => setStampModel(meta.id)}
+                    className={`group relative text-left rounded-xl border p-3.5 transition-all flex flex-col justify-between gap-2.5 ${
+                      isSelected
+                        ? 'border-[#0E7C3A] bg-emerald-50/40 ring-2 ring-[#0E7C3A]/20 shadow-xs'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                    } disabled:opacity-75 disabled:cursor-not-allowed`}
+                  >
+                    {isSelected && (
+                      <span className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+
+                    <div className="h-24 w-full rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center p-2 overflow-hidden">
+                      <OfficialStampSvg
+                        model={meta.id}
+                        secretaryName={secretaryGeneral}
+                        className={
+                          isWide
+                            ? 'w-[104px] h-[68px] -rotate-3 transition-transform group-hover:scale-105'
+                            : 'w-20 h-20 -rotate-3 transition-transform group-hover:scale-105'
+                        }
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded border ${meta.badgeBg}`}
+                      >
+                        {meta.styleLabel}
+                      </span>
+                      <div className="text-xs font-bold text-slate-900 leading-snug">
+                        {meta.name}
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        {meta.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

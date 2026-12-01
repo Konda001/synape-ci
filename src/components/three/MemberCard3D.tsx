@@ -3,8 +3,15 @@ import QRCode from 'qrcode';
 import { Globe, Layers, Mail, Phone, RotateCw } from 'lucide-react';
 import { OFFICIAL_LOGO_URL, SynapeciCrest } from '../ui/SynapeciCrest';
 import { ElasticCardText } from '../ui/ElasticCardText';
+import { OfficialStampSvg, SgSignatureSvg } from '../ui/OfficialStampSvg';
 import { resolveAssetUrl } from '../../lib/assetUrl';
-import { MemberStatus, CardStatus } from '../../types/synapeci';
+import {
+  CardStatus,
+  MemberStatus,
+  resolveSecretaryGeneralName,
+  resolveStampModel,
+  StampModelId,
+} from '../../types/synapeci';
 
 export type CardTemplateId = 'modele_1' | 'modele_2';
 
@@ -22,6 +29,7 @@ export interface CardPreviewData {
   issuedAt?: string;
   expiresAt?: string;
   secretaryGeneral?: string;
+  stampModel?: StampModelId;
   headquarters?: string;
 }
 
@@ -67,6 +75,13 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
   qrDataUrl,
   template,
 }) => {
+  const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
+  const stampModel = resolveStampModel(data.stampModel);
+  const stampBoxClass =
+    stampModel === 'tampon_2' || stampModel === 'tampon_4'
+      ? 'w-[70px] h-[44px]'
+      : 'w-[54px] h-[54px]';
+
   if (template === 'modele_2') {
     const displayDrena = data.section
       ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
@@ -194,12 +209,22 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
                 )}
               </div>
 
-              <div className="pb-0.5">
-                <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+              <div className="relative pb-0.5 pr-12">
+                <div className="h-[24px] w-[104px] -mb-2 ml-0.5 pointer-events-none relative z-10">
+                  <SgSignatureSvg name={sgName} className="w-full h-full" />
+                </div>
+                <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 relative z-10">
                   Signature SG
                 </div>
-                <div className="w-[132px] text-[9.5px] text-slate-600 mt-0.5 flex">
-                  <ElasticCardText text={data.secretaryGeneral || 'KOFFI Brou Sylvain'} />
+                <div className="w-[126px] text-[9.5px] font-medium text-slate-600 mt-0.5 flex">
+                  <ElasticCardText text={sgName} />
+                </div>
+                <div className="pointer-events-none absolute right-[-4px] bottom-[1px] -rotate-6 opacity-85 z-20">
+                  <OfficialStampSvg
+                    model={stampModel}
+                    secretaryName={sgName}
+                    className={stampBoxClass}
+                  />
                 </div>
               </div>
             </div>
@@ -360,12 +385,22 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
               )}
             </div>
 
-            <div className="pb-0.5">
-              <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+            <div className="relative pb-0.5 pr-12">
+              <div className="h-[24px] w-[104px] -mb-2 ml-0.5 pointer-events-none relative z-10">
+                <SgSignatureSvg name={sgName} className="w-full h-full" />
+              </div>
+              <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 relative z-10">
                 Signature SG
               </div>
-              <div className="w-[132px] text-[9.5px] text-slate-600 mt-0.5 flex">
-                <ElasticCardText text={data.secretaryGeneral || 'KOFFI Brou Sylvain'} />
+              <div className="w-[126px] text-[9.5px] font-medium text-slate-600 mt-0.5 flex">
+                <ElasticCardText text={sgName} />
+              </div>
+              <div className="pointer-events-none absolute right-[-4px] bottom-[1px] -rotate-6 opacity-85 z-20">
+                <OfficialStampSvg
+                  model={stampModel}
+                  secretaryName={sgName}
+                  className={stampBoxClass}
+                />
               </div>
             </div>
           </div>
