@@ -59,7 +59,7 @@ interface SgSignatureSvgProps {
 }
 
 /**
- * Calligraphic fountain-pen signature of the Secrétaire Général National (YOBOUE Kouakou).
+ * Authentic handwritten signature of the Secrétaire Général National (YOBOUE Kouakou).
  */
 export const SgSignatureSvg: React.FC<SgSignatureSvgProps> = ({
   name,
@@ -75,37 +75,21 @@ export const SgSignatureSvg: React.FC<SgSignatureSvgProps> = ({
       role="img"
       aria-label={`Signature du Secrétaire Général National ${displayName}`}
     >
-      {/* Initiale calligraphique Y avec boucle descendante et liaison "oboue" */}
+      {/* Trait horizontal traversant (gauche -> droite) */}
       <path
-        d="M16 25 C21 12, 31 12, 32 28 C33 40, 44 16, 48 15 C46 34, 38 66, 26 67 C18 68, 22 51, 38 42 C52 34, 58 29, 63 29 C67 29, 64 38, 60 37 C58 36, 63 27, 70 28 C75 29, 75 18, 76 14 C77 20, 74 36, 78 37 C83 38, 86 28, 91 29 C95 30, 94 37, 90 36 C88 35, 93 28, 98 30 C100 33, 98 37, 102 36 C106 35, 108 28, 111 29 C114 30, 112 37, 117 36 C121 35, 125 27, 127 29 C129 31, 125 36, 130 35 C135 34, 140 27, 143 26"
-        stroke="#0F2952"
+        d="M11 36.2 C72 36.8, 144 35.4, 209 33.2"
+        stroke="#19369E"
         strokeWidth="2.55"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Prénom "Kouakou" en écriture cursive fluide */}
+      {/* Boucle supérieure, descente en S, boucle ovale inférieure et paraphe droit */}
       <path
-        d="M148 13 C147 23, 144 33, 143 39 M159 14 C153 20, 147 25, 145 27 C150 28, 155 34, 160 35 C164 36, 168 28, 172 29 C175 30, 173 36, 170 35 C169 34, 173 28, 178 30 C180 34, 182 36, 186 30 C189 28, 193 33, 196 31 C200 28, 203 24, 209 22"
-        stroke="#0F2952"
-        strokeWidth="2.2"
+        d="M126 18.5 C115 11.8, 102 7.5, 97 7.2 C96 8.2, 114 21, 125.5 35.2 C133 44.5, 134.8 53, 131.5 59.5 C127.8 66.2, 117 69, 107 67.2 C96 65, 89 56.8, 91.8 49.2 C94 43.2, 101.5 40.5, 114 41.8 C131 43.5, 155 47.4, 178.5 51.2"
+        stroke="#19369E"
+        strokeWidth="2.65"
         strokeLinecap="round"
         strokeLinejoin="round"
-      />
-      {/* Paraphe exécutif soulignant la signature */}
-      <path
-        d="M28 52 C68 45, 135 42, 198 44 C170 48, 116 53, 88 57"
-        stroke="#0F2952"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.88"
-      />
-      {/* Accent calligraphique final */}
-      <path
-        d="M126 19 C130 16, 134 15, 137 15"
-        stroke="#0F2952"
-        strokeWidth="1.7"
-        strokeLinecap="round"
       />
     </svg>
   );

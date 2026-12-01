@@ -210,7 +210,7 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
               </div>
 
               <div className="relative pb-0.5 pr-12">
-                <div className="h-[24px] w-[104px] -mb-2 ml-0.5 pointer-events-none relative z-10">
+                <div className="h-[30px] w-[108px] -mb-2.5 ml-0.5 pointer-events-none relative z-10">
                   <SgSignatureSvg name={sgName} className="w-full h-full" />
                 </div>
                 <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 relative z-10">
@@ -386,7 +386,7 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
             </div>
 
             <div className="relative pb-0.5 pr-12">
-              <div className="h-[24px] w-[104px] -mb-2 ml-0.5 pointer-events-none relative z-10">
+              <div className="h-[30px] w-[108px] -mb-2.5 ml-0.5 pointer-events-none relative z-10">
                 <SgSignatureSvg name={sgName} className="w-full h-full" />
               </div>
               <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 relative z-10">

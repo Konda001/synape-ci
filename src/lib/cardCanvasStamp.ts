@@ -36,7 +36,7 @@ function drawArcText(
 }
 
 /**
- * Renders the calligraphic handwritten signature of YOBOUE Kouakou at (x, y, w, h).
+ * Renders the authentic handwritten signature of YOBOUE Kouakou at (x, y, w, h).
  */
 export function drawSgSignatureCanvas(
   ctx: CanvasRenderingContext2D,
@@ -48,65 +48,28 @@ export function drawSgSignatureCanvas(
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(w / 220, h / 74);
-  ctx.strokeStyle = '#0F2952';
+  ctx.strokeStyle = '#19369E';
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Stroke 1: Initiale Y + liaison "oboue"
-  ctx.lineWidth = 2.6;
+  // Stroke 1: Trait horizontal traversant (gauche -> droite)
+  ctx.lineWidth = 2.55;
   ctx.beginPath();
-  ctx.moveTo(16, 25);
-  ctx.bezierCurveTo(21, 12, 31, 12, 32, 28);
-  ctx.bezierCurveTo(33, 40, 44, 16, 48, 15);
-  ctx.bezierCurveTo(46, 34, 38, 66, 26, 67);
-  ctx.bezierCurveTo(18, 68, 22, 51, 38, 42);
-  ctx.bezierCurveTo(52, 34, 58, 29, 63, 29);
-  ctx.bezierCurveTo(67, 29, 64, 38, 60, 37);
-  ctx.bezierCurveTo(58, 36, 63, 27, 70, 28);
-  ctx.bezierCurveTo(75, 29, 75, 18, 76, 14);
-  ctx.bezierCurveTo(77, 20, 74, 36, 78, 37);
-  ctx.bezierCurveTo(83, 38, 86, 28, 91, 29);
-  ctx.bezierCurveTo(95, 30, 94, 37, 90, 36);
-  ctx.bezierCurveTo(88, 35, 93, 28, 98, 30);
-  ctx.bezierCurveTo(100, 33, 98, 37, 102, 36);
-  ctx.bezierCurveTo(106, 35, 108, 28, 111, 29);
-  ctx.bezierCurveTo(114, 30, 112, 37, 117, 36);
-  ctx.bezierCurveTo(121, 35, 125, 27, 127, 29);
-  ctx.bezierCurveTo(129, 31, 125, 36, 130, 35);
-  ctx.bezierCurveTo(135, 34, 140, 27, 143, 26);
+  ctx.moveTo(11, 36.2);
+  ctx.bezierCurveTo(72, 36.8, 144, 35.4, 209, 33.2);
   ctx.stroke();
 
-  // Stroke 2: Prénom "Kouakou"
-  ctx.lineWidth = 2.25;
+  // Stroke 2: Boucle supérieure, descente en S, boucle ovale inférieure et paraphe droit
+  ctx.lineWidth = 2.65;
   ctx.beginPath();
-  ctx.moveTo(148, 13);
-  ctx.bezierCurveTo(147, 23, 144, 33, 143, 39);
-  ctx.moveTo(159, 14);
-  ctx.bezierCurveTo(153, 20, 147, 25, 145, 27);
-  ctx.bezierCurveTo(150, 28, 155, 34, 160, 35);
-  ctx.bezierCurveTo(164, 36, 168, 28, 172, 29);
-  ctx.bezierCurveTo(175, 30, 173, 36, 170, 35);
-  ctx.bezierCurveTo(169, 34, 173, 28, 178, 30);
-  ctx.bezierCurveTo(180, 34, 182, 36, 186, 30);
-  ctx.bezierCurveTo(189, 28, 193, 33, 196, 31);
-  ctx.bezierCurveTo(200, 28, 203, 24, 209, 22);
-  ctx.stroke();
-
-  // Stroke 3: Paraphe souligné
-  ctx.globalAlpha = 0.88;
-  ctx.lineWidth = 1.9;
-  ctx.beginPath();
-  ctx.moveTo(28, 52);
-  ctx.bezierCurveTo(68, 45, 135, 42, 198, 44);
-  ctx.bezierCurveTo(170, 48, 116, 53, 88, 57);
-  ctx.stroke();
-
-  // Stroke 4: Accent final
-  ctx.globalAlpha = 1;
-  ctx.lineWidth = 1.7;
-  ctx.beginPath();
-  ctx.moveTo(126, 19);
-  ctx.bezierCurveTo(130, 16, 134, 15, 137, 15);
+  ctx.moveTo(126, 18.5);
+  ctx.bezierCurveTo(115, 11.8, 102, 7.5, 97, 7.2);
+  ctx.bezierCurveTo(96, 8.2, 114, 21, 125.5, 35.2);
+  ctx.bezierCurveTo(133, 44.5, 134.8, 53, 131.5, 59.5);
+  ctx.bezierCurveTo(127.8, 66.2, 117, 69, 107, 67.2);
+  ctx.bezierCurveTo(96, 65, 89, 56.8, 91.8, 49.2);
+  ctx.bezierCurveTo(94, 43.2, 101.5, 40.5, 114, 41.8);
+  ctx.bezierCurveTo(131, 43.5, 155, 47.4, 178.5, 51.2);
   ctx.stroke();
 
   ctx.restore();
