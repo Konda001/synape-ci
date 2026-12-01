@@ -368,6 +368,22 @@ export async function processPortraitWithLightGrayBg(
       dataUrl = finalCanvas.toDataURL('image/jpeg', quality);
     }
 
+    if (dataUrl.length > MAX_DATA_URL_LENGTH) {
+      const compactCanvas = document.createElement('canvas');
+      compactCanvas.width = 240;
+      compactCanvas.height = 288;
+      const compactCtx = compactCanvas.getContext('2d')!;
+      compactCtx.imageSmoothingEnabled = true;
+      compactCtx.imageSmoothingQuality = 'high';
+      compactCtx.drawImage(finalCanvas, 0, 0, 240, 288);
+      let compactQuality = 0.72;
+      dataUrl = compactCanvas.toDataURL('image/jpeg', compactQuality);
+      while (dataUrl.length > MAX_DATA_URL_LENGTH && compactQuality > 0.35) {
+        compactQuality -= 0.08;
+        dataUrl = compactCanvas.toDataURL('image/jpeg', compactQuality);
+      }
+    }
+
     return {
       dataUrl,
       usedAiSegmentation,

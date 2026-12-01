@@ -26,6 +26,17 @@ export type MemberStatus = 'en_attente' | 'actif' | 'suspendu' | 'radie' | 'reje
 
 export type CardStatus = 'non_emise' | 'a_produire' | 'produite' | 'distribuee' | 'revoquee';
 
+export type CardTemplateId = 'modele_1' | 'modele_2';
+
+export type CardRequestType = 'premiere_carte' | 'renouvellement' | 'duplicata_perte';
+
+export type CardRequestStatus =
+  | 'en_attente'
+  | 'en_production'
+  | 'prete'
+  | 'remise'
+  | 'rejetee';
+
 export type StaffCategory =
   | 'Enseignant du secondaire'
   | 'Instituteur / Primaire'
@@ -64,6 +75,8 @@ export interface MemberDossier {
   staffCategory: StaffCategory;
   status: MemberStatus;
   cardStatus: CardStatus;
+  cardTemplate?: CardTemplateId;
+  cardRequested?: boolean;
   qrToken: string;
   rejectionReason?: string;
   createdBy: string;
@@ -85,9 +98,48 @@ export interface CardVerification {
   photoUrl: string;
   memberStatus: MemberStatus;
   cardStatus: CardStatus;
+  cardTemplate?: CardTemplateId;
+  ownerUid?: string;
   issuedAt: string;
   expiresAt: string;
   updatedAt?: unknown;
+}
+
+export interface CardRequest {
+  id: string;
+  memberId: string;
+  matricule: string;
+  fullName: string;
+  region: string;
+  section: string;
+  establishment: string;
+  functionTitle: string;
+  photoUrl: string;
+  cardTemplate: CardTemplateId;
+  requestType: CardRequestType;
+  status: CardRequestStatus;
+  notes: string;
+  rejectionReason: string;
+  requestedBy: string;
+  authorizedUids: string[];
+  processedBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface OfficerRouting {
+  id: string;
+  scopeType: 'national' | 'card_operators' | 'region';
+  region: string;
+  uids: string[];
+  updatedAt?: unknown;
+}
+
+export interface CniLockEntry {
+  cniKey: string;
+  ownerUid: string;
+  memberId: string;
+  createdAt?: unknown;
 }
 
 export interface StructureUnit {

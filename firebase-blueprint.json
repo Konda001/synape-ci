@@ -161,6 +161,13 @@
           "type": "string",
           "enum": ["non_emise", "a_produire", "produite", "distribuee", "revoquee"]
         },
+        "cardTemplate": {
+          "type": "string",
+          "enum": ["modele_1", "modele_2"]
+        },
+        "cardRequested": {
+          "type": "boolean"
+        },
         "qrToken": {
           "type": "string",
           "maxLength": 128
@@ -266,6 +273,16 @@
           "type": "string",
           "enum": ["non_emise", "a_produire", "produite", "distribuee", "revoquee"]
         },
+        "cardTemplate": {
+          "type": "string",
+          "enum": ["modele_1", "modele_2"]
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "issuedAt": {
           "type": "string",
           "maxLength": 40
@@ -294,6 +311,179 @@
         "expiresAt",
         "updatedAt"
       ]
+    },
+    "CardRequest": {
+      "title": "CardRequest",
+      "description": "Demande officielle de création, renouvellement ou duplicata de carte CR80 avec choix de modèle et portrait.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matricule": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "section": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "establishment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "functionTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "cardTemplate": {
+          "type": "string",
+          "enum": ["modele_1", "modele_2"]
+        },
+        "requestType": {
+          "type": "string",
+          "enum": ["premiere_carte", "renouvellement", "duplicata_perte"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["en_attente", "en_production", "prete", "remise", "rejetee"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "rejectionReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "requestedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorizedUids": {
+          "type": "array"
+        },
+        "processedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "memberId",
+        "matricule",
+        "fullName",
+        "region",
+        "section",
+        "establishment",
+        "functionTitle",
+        "photoUrl",
+        "cardTemplate",
+        "requestType",
+        "status",
+        "notes",
+        "rejectionReason",
+        "requestedBy",
+        "authorizedUids",
+        "processedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OfficerRouting": {
+      "title": "OfficerRouting",
+      "description": "Index technique sans PII des UIDs de responsables habilités pour router les adhésions et demandes de cartes.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "scopeType": {
+          "type": "string",
+          "enum": ["national", "card_operators", "region"]
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "uids": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "scopeType", "region", "uids", "updatedAt"]
+    },
+    "CniLockEntry": {
+      "title": "CniLockEntry",
+      "description": "Verrou sans PII garantissant l'unicité nationale du numéro CNI lors des inscriptions en masse.",
+      "type": "object",
+      "properties": {
+        "cniKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["cniKey", "ownerUid", "memberId", "createdAt"]
     },
     "StructureUnit": {
       "title": "StructureUnit",
@@ -812,6 +1002,18 @@
     "/card_verifications/{qrToken}": {
       "schema": { "$ref": "#/entities/CardVerification" },
       "description": "Registre public sans PII pour vérification instantanée des QR Codes."
+    },
+    "/card_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/CardRequest" },
+      "description": "File de demandes de cartes syndicales CR80 (première carte, renouvellement, duplicata)."
+    },
+    "/officer_routing/{scopeId}": {
+      "schema": { "$ref": "#/entities/OfficerRouting" },
+      "description": "Tables de routage sans PII des UIDs de responsables territoriaux et opérateurs de cartes."
+    },
+    "/cni_locks/{cniKey}": {
+      "schema": { "$ref": "#/entities/CniLockEntry" },
+      "description": "Index anti-doublon sans PII garantissant l'unicité nationale du numéro CNI."
     },
     "/structures/{structureId}": {
       "schema": { "$ref": "#/entities/StructureUnit" },

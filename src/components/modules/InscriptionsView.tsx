@@ -1,19 +1,32 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck2, UserPlus, XCircle } from 'lucide-react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import {
+  buildCniLockKey,
+  resolveAuthorizedUidsForRegion,
+  sanitizePhotoUrlForFirestore,
+} from '../../lib/memberFirebaseHelpers';
 import {
   canEnrollMembers,
   canValidateDossiers,
   scopeMembersForUser,
 } from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
-import { MemberDossier, PlatformSettings, StaffCategory, UserAccount } from '../../types/synapeci';
+import {
+  CardRequest,
+  CardTemplateId,
+  MemberDossier,
+  PlatformSettings,
+  StaffCategory,
+  UserAccount,
+} from '../../types/synapeci';
 import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 
 interface InscriptionsViewProps {
   members: MemberDossier[];
+  cardRequests: CardRequest[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
   firebaseEmail?: string | null;
@@ -21,6 +34,7 @@ interface InscriptionsViewProps {
 
 export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   members,
+  cardRequests,
   currentUser,
   settings,
   firebaseEmail,
@@ -54,6 +68,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const [functionTitle, setFunctionTitle] = useState('');
   const [staffCategory, setStaffCategory] = useState<StaffCategory>('Enseignant du secondaire');
   const [photoChoice, setPhotoChoice] = useState<string>(EDUCATOR_PORTRAITS.maleSenior);
+  const [cardTemplate, setCardTemplate] = useState<CardTemplateId>('modele_2');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
@@ -111,9 +126,36 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     }
 
     setSubmitting(true);
-    const memberId = `mem-${Date.now()}`;
-    const logId = `log-ins-${Date.now()}`;
+    const nowTs = Date.now();
+    const memberId = `mem-${nowTs}`;
+    const cardReqId = `req-card-${nowTs}`;
+    const logId = `log-ins-${nowTs}`;
+    const safePhotoUrl = sanitizePhotoUrlForFirestore(photoChoice, EDUCATOR_PORTRAITS.maleSenior);
+    const cniKey = buildCniLockKey(cniNumber);
+
     try {
+      let canCreateCniLock = Boolean(cniKey);
+      if (cniKey) {
+        try {
+          const lockSnap = await getDoc(doc(db, 'cni_locks', cniKey));
+          if (lockSnap.exists()) {
+            canCreateCniLock = false;
+            if (settings?.strictDuplicateCheck !== false) {
+              setSubmitting(false);
+              setFeedback({
+                type: 'err',
+                text: `Doublon national CNI détecté : le numéro ${cniNumber.trim().toUpperCase()} existe déjà dans le registre SYNAPE-CI.`,
+              });
+              return;
+            }
+          }
+        } catch {
+          canCreateCniLock = false;
+        }
+      }
+
+      const authorizedUids = await resolveAuthorizedUidsForRegion(region, currentUser.uid);
+
       const batch = writeBatch(db);
       batch.set(doc(db, 'members', memberId), {
         id: memberId,
@@ -125,7 +167,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         cniNumber: cniNumber.trim().toUpperCase(),
         phone: phone.trim(),
         email: email.trim(),
-        photoUrl: photoChoice.slice(0, 120000),
+        photoUrl: safePhotoUrl,
         region,
         department,
         section,
@@ -134,9 +176,42 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         staffCategory,
         status: 'en_attente',
         cardStatus: 'non_emise',
+        cardTemplate,
+        cardRequested: true,
         qrToken: '',
         createdBy: currentUser.uid,
-        authorizedUids: [currentUser.uid],
+        authorizedUids,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (canCreateCniLock && cniKey) {
+        batch.set(doc(db, 'cni_locks', cniKey), {
+          cniKey,
+          ownerUid: currentUser.uid,
+          memberId,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      batch.set(doc(db, 'card_requests', cardReqId), {
+        id: cardReqId,
+        memberId,
+        matricule: '',
+        fullName: `${lastName.trim().toUpperCase()} ${firstName.trim()}`.slice(0, 160),
+        region,
+        section,
+        establishment: establishment.trim().slice(0, 140),
+        functionTitle: functionTitle.trim().slice(0, 80),
+        photoUrl: safePhotoUrl,
+        cardTemplate,
+        requestType: 'premiere_carte',
+        status: 'en_attente',
+        notes: 'Demande de carte créée lors de l’enrôlement en section/délégation.',
+        rejectionReason: '',
+        requestedBy: currentUser.uid,
+        authorizedUids,
+        processedBy: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -164,7 +239,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       setFunctionTitle('');
       setFeedback({
         type: 'ok',
-        text: "Dossier d'adhésion enregistré en attente de validation. Aucune carte ne sera produite avant contrôle.",
+        text: "Dossier d'adhésion et demande de carte enregistrés en attente de validation. Aucune carte ne sera produite avant contrôle.",
       });
       setSubTab('queue');
     } catch (error) {
@@ -186,14 +261,23 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     const today = new Date();
     const expiry = new Date(today);
     expiry.setFullYear(today.getFullYear() + (settings?.cardValidityYears || 3));
+    const preferredTemplate: CardTemplateId = member.cardTemplate || 'modele_2';
 
     try {
+      const authorizedUids = await resolveAuthorizedUidsForRegion(
+        member.region,
+        member.createdBy,
+        member.authorizedUids,
+      );
+
       const batch = writeBatch(db);
       batch.update(doc(db, 'members', member.id), {
         status: 'actif',
         cardStatus: 'a_produire',
+        cardTemplate: preferredTemplate,
         matricule,
         qrToken,
+        authorizedUids,
         validatedBy: currentUser.displayName,
         validatedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -210,10 +294,26 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         photoUrl: member.photoUrl,
         memberStatus: 'actif',
         cardStatus: 'a_produire',
+        cardTemplate: preferredTemplate,
+        ownerUid: member.createdBy,
         issuedAt: today.toISOString().slice(0, 10),
         expiresAt: expiry.toISOString().slice(0, 10),
         updatedAt: serverTimestamp(),
       });
+
+      const linkedPendingRequests = cardRequests.filter(
+        (r) => r.memberId === member.id && r.status === 'en_attente',
+      );
+      for (const req of linkedPendingRequests) {
+        batch.update(doc(db, 'card_requests', req.id), {
+          matricule,
+          status: 'en_production',
+          photoUrl: member.photoUrl,
+          processedBy: currentUser.displayName,
+          authorizedUids,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       const logId = `log-val-${Date.now()}`;
       batch.set(doc(db, 'audit_logs', logId), {
@@ -576,6 +676,32 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
           {/* Photo ID Selector + Gallery & Camera (Smart Light-Gray Backdrop) */}
           <PortraitSelectorField value={photoChoice} onChange={setPhotoChoice} />
+
+          {/* Preferred Card Model Selector */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-bold text-slate-900">Modèle de carte CR80 demandé</div>
+              <div className="text-[11px] text-slate-500">
+                Les deux modèles intègrent désormais toutes les informations recto-verso du SYNAPE-CI.
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {(['modele_1', 'modele_2'] as CardTemplateId[]).map((tpl) => (
+                <button
+                  key={tpl}
+                  type="button"
+                  onClick={() => setCardTemplate(tpl)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                    cardTemplate === tpl
+                      ? 'bg-[#0E7C3A] text-white border-[#0E7C3A]'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {tpl === 'modele_1' ? 'Modèle 1 · Institutionnel' : 'Modèle 2 · Vert & Orange'}
+                </button>
+              ))}
+            </div>
+          </div>
 
           <div className="pt-2 border-t border-slate-100 flex justify-end gap-3">
             <button

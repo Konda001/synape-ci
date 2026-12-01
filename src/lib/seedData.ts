@@ -4,6 +4,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { buildCniLockKey } from './memberFirebaseHelpers';
 import { EDUCATOR_PORTRAITS } from '../data/ivoryCoastRegions';
 import { DEFAULT_SITE_SHOWCASE_CONFIG } from '../data/unionContent';
 
@@ -313,12 +314,24 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
   for (const m of members) {
     batch.set(doc(db, 'members', m.id), {
       ...m,
+      cardTemplate: 'modele_2',
+      cardRequested: m.cardStatus === 'a_produire',
       createdBy: uid,
       authorizedUids: [uid],
       validatedBy: m.status !== 'en_attente' ? safeActorName : '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    const cniKey = buildCniLockKey(m.cniNumber);
+    if (cniKey) {
+      batch.set(doc(db, 'cni_locks', cniKey), {
+        cniKey,
+        ownerUid: uid,
+        memberId: m.id,
+        createdAt: serverTimestamp(),
+      });
+    }
 
     if (m.qrToken && m.matricule) {
       batch.set(doc(db, 'card_verifications', m.qrToken), {
@@ -332,12 +345,51 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
         photoUrl: m.photoUrl,
         memberStatus: m.status,
         cardStatus: m.cardStatus,
+        cardTemplate: 'modele_2',
+        ownerUid: uid,
         issuedAt: '2026-01-15',
         expiresAt: '2029-01-15',
         updatedAt: serverTimestamp(),
       });
     }
   }
+
+  // 3b. Initial Officer Routing & Sample Card Request
+  batch.set(doc(db, 'officer_routing', 'national'), {
+    id: 'national',
+    scopeType: 'national',
+    region: 'National',
+    uids: [uid],
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'officer_routing', 'card_operators'), {
+    id: 'card_operators',
+    scopeType: 'card_operators',
+    region: 'National',
+    uids: [],
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'card_requests', 'req-card-init-01'), {
+    id: 'req-card-init-01',
+    memberId: 'mem-syn-000104',
+    matricule: 'SYN-CI-2026-000104',
+    fullName: "N'DRI Ahou Clarisse",
+    region: 'District Autonome de Yamoussoukro',
+    section: 'Section Yamoussoukro-Centre',
+    establishment: 'École Primaire Privée Les Étoiles du Lac',
+    functionTitle: 'Institutrice Principale',
+    photoUrl: EDUCATOR_PORTRAITS.femalePrincipal,
+    cardTemplate: 'modele_2',
+    requestType: 'premiere_carte',
+    status: 'en_attente',
+    notes: 'Demande initiale de carte officielle SYNAPE-CI Modèle 2.',
+    rejectionReason: '',
+    requestedBy: uid,
+    authorizedUids: [uid],
+    processedBy: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
 
   // 4. Cotisations
   const cotisations = [

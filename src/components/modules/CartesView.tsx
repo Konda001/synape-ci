@@ -13,8 +13,19 @@ import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import { downloadCardSheetPdf, downloadCardSheetPng } from '../../lib/cardPrintExport';
-import { canRevokeCards, scopeMembersForUser } from '../../lib/rbac';
-import { CardStatus, MemberDossier, PlatformSettings, UserAccount } from '../../types/synapeci';
+import {
+  canRevokeCards,
+  scopeCardRequestsForUser,
+  scopeMembersForUser,
+} from '../../lib/rbac';
+import {
+  CardRequest,
+  CardRequestStatus,
+  CardStatus,
+  MemberDossier,
+  PlatformSettings,
+  UserAccount,
+} from '../../types/synapeci';
 import {
   CardBackFace,
   CardFrontFace,
@@ -28,6 +39,7 @@ import { CardStatusText } from '../ui/SynapeciCrest';
 
 interface CartesViewProps {
   members: MemberDossier[];
+  cardRequests: CardRequest[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
   firebaseEmail?: string | null;
@@ -35,6 +47,7 @@ interface CartesViewProps {
 
 export const CartesView: React.FC<CartesViewProps> = ({
   members,
+  cardRequests,
   currentUser,
   settings,
   firebaseEmail,
@@ -48,6 +61,16 @@ export const CartesView: React.FC<CartesViewProps> = ({
     [members, currentUser, firebaseEmail],
   );
 
+  const scopedRequests = useMemo(
+    () => scopeCardRequestsForUser(cardRequests, currentUser, firebaseEmail),
+    [cardRequests, currentUser, firebaseEmail],
+  );
+  const openRequestsCount = useMemo(
+    () => scopedRequests.filter((r) => r.status === 'en_attente' || r.status === 'en_production').length,
+    [scopedRequests],
+  );
+
+  const [leftTab, setLeftTab] = useState<'cards' | 'requests'>('cards');
   const [selectedId, setSelectedId] = useState<string>(validatedMembers[0]?.id || '');
   const [filterCard, setFilterCard] = useState<'TOUTES' | CardStatus>('TOUTES');
   const [template, setTemplate] = useState<CardTemplateId>(getSavedCardTemplate);
@@ -80,14 +103,48 @@ export const CartesView: React.FC<CartesViewProps> = ({
       const batch = writeBatch(db);
       batch.update(doc(db, 'members', member.id), {
         cardStatus: nextCardStatus,
+        cardTemplate: template,
         updatedAt: serverTimestamp(),
       });
       if (member.qrToken) {
         batch.update(doc(db, 'card_verifications', member.qrToken), {
           cardStatus: nextCardStatus,
+          cardTemplate: template,
+          photoUrl: member.photoUrl,
           updatedAt: serverTimestamp(),
         });
       }
+
+      const matchingReqStatus: CardRequestStatus | null =
+        nextCardStatus === 'produite'
+          ? 'prete'
+          : nextCardStatus === 'distribuee'
+            ? 'remise'
+            : nextCardStatus === 'revoquee'
+              ? 'rejetee'
+              : null;
+
+      if (matchingReqStatus) {
+        const linkedRequests = scopedRequests.filter(
+          (r) =>
+            r.memberId === member.id &&
+            r.status !== 'remise' &&
+            r.status !== 'rejetee',
+        );
+        for (const req of linkedRequests) {
+          batch.update(doc(db, 'card_requests', req.id), {
+            status: matchingReqStatus,
+            cardTemplate: template,
+            photoUrl: member.photoUrl,
+            processedBy: currentUser.displayName,
+            ...(matchingReqStatus === 'rejetee'
+              ? { rejectionReason: 'Carte révoquée par décision syndicale' }
+              : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
       const logId = `log-card-${Date.now()}`;
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
@@ -104,6 +161,73 @@ export const CartesView: React.FC<CartesViewProps> = ({
       await batch.commit();
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRequestTransition = async (req: CardRequest, nextStatus: CardRequestStatus) => {
+    if (!currentUser) return;
+    setBusyId(req.id);
+    const linkedMember = validatedMembers.find((m) => m.id === req.memberId);
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'card_requests', req.id), {
+        status: nextStatus,
+        processedBy: currentUser.displayName,
+        ...(nextStatus === 'rejetee'
+          ? { rejectionReason: 'Demande non conforme ou photo à reprendre' }
+          : {}),
+        updatedAt: serverTimestamp(),
+      });
+
+      if (linkedMember) {
+        const mappedCardStatus: CardStatus | null =
+          nextStatus === 'en_production'
+            ? 'a_produire'
+            : nextStatus === 'prete'
+              ? 'produite'
+              : nextStatus === 'remise'
+                ? 'distribuee'
+                : null;
+        if (mappedCardStatus) {
+          batch.update(doc(db, 'members', linkedMember.id), {
+            cardStatus: mappedCardStatus,
+            cardTemplate: req.cardTemplate,
+            updatedAt: serverTimestamp(),
+          });
+          if (linkedMember.qrToken) {
+            batch.update(doc(db, 'card_verifications', linkedMember.qrToken), {
+              cardStatus: mappedCardStatus,
+              cardTemplate: req.cardTemplate,
+              photoUrl: linkedMember.photoUrl,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        }
+      }
+
+      const logId = `log-req-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: `DEMANDE_CARTE_${nextStatus.toUpperCase()}`,
+        targetType: 'carte',
+        targetId: req.id,
+        summary: `Demande de carte ${req.fullName} (${req.requestType}) -> ${nextStatus}.`.slice(
+          0,
+          300,
+        ),
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: req.region,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `card_requests/${req.id}`);
     } finally {
       setBusyId(null);
     }
@@ -235,39 +359,171 @@ export const CartesView: React.FC<CartesViewProps> = ({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left List */}
-        <div className="no-print lg:col-span-5 bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
-          {activeList.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">
-              Aucune carte validée dans cette catégorie.
+        {/* Left List: Validated Cards or Card Requests Queue */}
+        <div className="no-print lg:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-2 border-b border-slate-200 bg-slate-50 flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setLeftTab('cards')}
+              className={`flex-1 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                leftTab === 'cards' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Cartes validées ({activeList.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab('requests')}
+              className={`flex-1 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                leftTab === 'requests' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Demandes reçues ({openRequestsCount})
+            </button>
+          </div>
+
+          {leftTab === 'cards' ? (
+            <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+              {activeList.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  Aucune carte validée dans cette catégorie.
+                </div>
+              ) : (
+                activeList.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(m.id);
+                      if (m.cardTemplate) {
+                        handleTemplateChange(m.cardTemplate);
+                      }
+                    }}
+                    className={`w-full text-left p-3.5 flex items-center justify-between gap-3 transition-colors ${
+                      selectedMember?.id === m.id ? 'bg-[#0E7C3A]/10' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={resolveAssetUrl(m.photoUrl)}
+                        alt={m.lastName}
+                        referrerPolicy="no-referrer"
+                        className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 truncate">
+                          {m.lastName} {m.firstName}
+                        </div>
+                        <div className="text-xs font-mono-tabular text-slate-500">
+                          {m.matricule}
+                          {m.cardTemplate && (
+                            <span className="ml-1.5 text-[10px] text-[#0E7C3A]">
+                              · {m.cardTemplate === 'modele_1' ? 'M1' : 'M2'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <CardStatusText status={m.cardStatus} />
+                  </button>
+                ))
+              )}
             </div>
           ) : (
-            activeList.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setSelectedId(m.id)}
-                className={`w-full text-left p-3.5 flex items-center justify-between gap-3 transition-colors ${
-                  selectedMember?.id === m.id ? 'bg-[#0E7C3A]/10' : 'hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <img
-                    src={resolveAssetUrl(m.photoUrl)}
-                    alt={m.lastName}
-                    referrerPolicy="no-referrer"
-                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900 truncate">
-                      {m.lastName} {m.firstName}
-                    </div>
-                    <div className="text-xs font-mono-tabular text-slate-500">{m.matricule}</div>
-                  </div>
+            <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+              {scopedRequests.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  Aucune demande de carte enregistrée pour votre périmètre.
                 </div>
-                <CardStatusText status={m.cardStatus} />
-              </button>
-            ))
+              ) : (
+                scopedRequests.map((req) => {
+                  const hasValidatedMember = validatedMembers.some((m) => m.id === req.memberId);
+                  return (
+                    <div
+                      key={req.id}
+                      className="p-3.5 space-y-2.5 hover:bg-slate-50/70 transition-colors"
+                    >
+                      <div className="flex items-start justify-between gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (hasValidatedMember) {
+                              setSelectedId(req.memberId);
+                              handleTemplateChange(req.cardTemplate);
+                            }
+                          }}
+                          className="flex items-center gap-3 min-w-0 text-left"
+                        >
+                          <img
+                            src={resolveAssetUrl(req.photoUrl)}
+                            alt={req.fullName}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-10 rounded-lg object-cover border border-slate-200 shrink-0 bg-[#E5E7EB]"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-slate-900 truncate">
+                              {req.fullName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {req.requestType === 'premiere_carte'
+                                ? '1ère carte'
+                                : req.requestType === 'renouvellement'
+                                  ? 'Renouvellement'
+                                  : 'Duplicata'}{' '}
+                              · {req.cardTemplate === 'modele_1' ? 'Modèle 1' : 'Modèle 2'} ·{' '}
+                              {req.matricule || 'Adhésion en attente'}
+                            </div>
+                          </div>
+                        </button>
+                        <span className="text-[11px] font-semibold text-[#0E7C3A] whitespace-nowrap">
+                          {req.status}
+                        </span>
+                      </div>
+
+                      {req.notes && <div className="text-[11px] text-slate-600">{req.notes}</div>}
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {hasValidatedMember && req.status === 'en_attente' && (
+                          <button
+                            type="button"
+                            disabled={busyId === req.id}
+                            onClick={() => handleRequestTransition(req, 'en_production')}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#DF5200] hover:bg-[#C24600] rounded-md"
+                          >
+                            Passer en production
+                          </button>
+                        )}
+                        {hasValidatedMember && req.status === 'en_production' && (
+                          <button
+                            type="button"
+                            disabled={busyId === req.id}
+                            onClick={() => handleRequestTransition(req, 'prete')}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-md"
+                          >
+                            Marquer prête
+                          </button>
+                        )}
+                        {hasValidatedMember && req.status === 'prete' && (
+                          <button
+                            type="button"
+                            disabled={busyId === req.id}
+                            onClick={() => handleRequestTransition(req, 'remise')}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md"
+                          >
+                            Confirmer remise
+                          </button>
+                        )}
+                        {!hasValidatedMember && (
+                          <span className="text-[11px] text-amber-700">
+                            En attente de validation du dossier dans Inscriptions
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           )}
         </div>
 

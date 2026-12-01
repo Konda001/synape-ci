@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { History, Lock, Shield, UserCog } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { syncOfficerRoutingDocs } from '../../lib/memberFirebaseHelpers';
 import { isFullAccessSgEmail, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
   isSecretaryGeneral,
@@ -10,6 +11,7 @@ import {
 } from '../../lib/rbac';
 import {
   AuditLog,
+  CardRequest,
   CotisationRecord,
   MemberDossier,
   StructureUnit,
@@ -22,6 +24,7 @@ interface UtilisateursViewProps {
   users: UserAccount[];
   auditLogs: AuditLog[];
   members: MemberDossier[];
+  cardRequests: CardRequest[];
   cotisations: CotisationRecord[];
   structures: StructureUnit[];
   currentUser: UserAccount | null;
@@ -42,6 +45,7 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
   users,
   auditLogs,
   members,
+  cardRequests,
   cotisations,
   structures,
   currentUser,
@@ -84,6 +88,30 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
         nextList.length !== current.length || nextList.some((v, idx) => current[idx] !== v);
       if (changed) {
         updates.push({ refPath: ['members', m.id], authorizedUids: nextList });
+      }
+    }
+
+    for (const r of cardRequests) {
+      const current = Array.isArray(r.authorizedUids) ? r.authorizedUids : [r.requestedBy];
+      const shouldInclude =
+        targetUid === r.requestedBy ||
+        (isActive &&
+          (role === 'secretaire_general' ||
+            role === 'super_admin' ||
+            role === 'admin_national' ||
+            role === 'operateur_cartes' ||
+            (role === 'responsable_regional' && Boolean(assignedRegion) && r.region === assignedRegion) ||
+            (role === 'responsable_section' && Boolean(assignedSection) && r.section === assignedSection)));
+
+      const nextSet = new Set(current.filter((id) => id && id !== targetUid));
+      if (shouldInclude) nextSet.add(targetUid);
+      const nextList = Array.from(nextSet).slice(0, 20);
+      if (nextList.length === 0) nextList.push(r.requestedBy);
+
+      const changed =
+        nextList.length !== current.length || nextList.some((v, idx) => current[idx] !== v);
+      if (changed) {
+        updates.push({ refPath: ['card_requests', r.id], authorizedUids: nextList });
       }
     }
 
@@ -202,6 +230,19 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
         normalizedRegion,
         normalizedSection,
       );
+
+      const nextUsers = users.map((u) =>
+        u.uid === target.uid
+          ? {
+              ...u,
+              role,
+              status,
+              assignedRegion: normalizedRegion,
+              assignedSection: normalizedSection,
+            }
+          : u,
+      );
+      await syncOfficerRoutingDocs(nextUsers);
 
       setStatusMessage(
         `Droits mis à jour pour ${target.displayName} (${ROLE_LABELS[role]} · ${normalizedSection || normalizedRegion || 'Accès personnel'}).`,

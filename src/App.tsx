@@ -40,12 +40,14 @@ import {
 } from './lib/firebase';
 import { isFullAccessSgEmail, SECRETARY_GENERAL_EMAIL } from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
+import { syncOfficerRoutingDocs } from './lib/memberFirebaseHelpers';
 import { seedNationalRegistry } from './lib/seedData';
 import {
   getAllowedWorkspaceTabs,
   isActiveOfficer,
   isSecretaryGeneral,
   ROLE_LABELS,
+  scopeCardRequestsForUser,
   scopeCotisationsForUser,
   scopeMembersForUser,
   scopeStructuresForUser,
@@ -53,6 +55,7 @@ import {
 } from './lib/rbac';
 import {
   AuditLog,
+  CardRequest,
   CotisationRecord,
   MemberDossier,
   NavSectionId,
@@ -124,6 +127,7 @@ function UnifiedPortalApp() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [members, setMembers] = useState<MemberDossier[]>([]);
+  const [cardRequests, setCardRequests] = useState<CardRequest[]>([]);
   const [structures, setStructures] = useState<StructureUnit[]>([]);
   const [cotisations, setCotisations] = useState<CotisationRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -168,6 +172,7 @@ function UnifiedPortalApp() {
       if (!fbUser) {
         setCurrentUser(null);
         setMembers([]);
+        setCardRequests([]);
         setStructures([]);
         setCotisations([]);
         setAuditLogs([]);
@@ -341,6 +346,26 @@ function UnifiedPortalApp() {
       (err) => reportListenerError(err, OperationType.LIST, 'members'),
     );
 
+    const cardRequestsQuery = isBootAdmin
+      ? collection(db, 'card_requests')
+      : officerActive
+        ? query(
+            collection(db, 'card_requests'),
+            where('authorizedUids', 'array-contains', firebaseUser.uid),
+          )
+        : query(
+            collection(db, 'card_requests'),
+            where('requestedBy', '==', firebaseUser.uid),
+          );
+
+    const unsubCardRequests = onSnapshot(
+      cardRequestsQuery,
+      (snap) => {
+        setCardRequests(snap.docs.map((d) => d.data() as CardRequest));
+      },
+      (err) => reportListenerError(err, OperationType.LIST, 'card_requests'),
+    );
+
     const canSeeCotisations =
       isBootAdmin ||
       (officerActive &&
@@ -414,6 +439,7 @@ function UnifiedPortalApp() {
       unsubSiteConfig();
       unsubStructures();
       unsubMembers();
+      unsubCardRequests();
       unsubCot();
       unsubAudit();
       unsubUsers();
@@ -505,6 +531,19 @@ function UnifiedPortalApp() {
     }
   };
 
+  // Ensure /officer_routing/national is initialized for already-seeded deployments
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isSg || users.length === 0) return;
+    getDoc(doc(db, 'officer_routing', 'national'))
+      .then((snap) => {
+        if (!snap.exists()) {
+          return syncOfficerRoutingDocs(users);
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
+  }, [authReady, firebaseUser?.uid, isSg, users.length]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F8FAF9] flex items-center justify-center">
@@ -516,9 +555,15 @@ function UnifiedPortalApp() {
   }
 
   const scopedMembers = scopeMembersForUser(members, currentUser, firebaseUser?.email);
+  const scopedCardRequests = scopeCardRequestsForUser(
+    cardRequests,
+    currentUser,
+    firebaseUser?.email,
+  );
   const scopedStructures = scopeStructuresForUser(structures, currentUser, firebaseUser?.email);
   const scopedCotisations = scopeCotisationsForUser(cotisations, currentUser, firebaseUser?.email);
   const ownMembers = members.filter((m) => m.createdBy === firebaseUser?.uid);
+  const ownCardRequests = cardRequests.filter((r) => r.requestedBy === firebaseUser?.uid);
   const visibleNavItems = NAV_ITEMS.filter((item) => allowedTabs.includes(item.id));
   const activeNav =
     visibleNavItems.find((n) => n.id === activeTab) || visibleNavItems[0] || NAV_ITEMS[0];
@@ -883,6 +928,7 @@ function UnifiedPortalApp() {
               {activeTab === 'mon_dossier' && (
                 <MonDossierView
                   ownMembers={ownMembers}
+                  cardRequests={ownCardRequests}
                   currentUser={currentUser}
                   settings={settings}
                   onGoToAdhesion={() => navigateSite('adhesion')}
@@ -913,6 +959,7 @@ function UnifiedPortalApp() {
               {activeTab === 'inscriptions' && allowedTabs.includes('inscriptions') && (
                 <InscriptionsView
                   members={scopedMembers}
+                  cardRequests={scopedCardRequests}
                   currentUser={currentUser}
                   settings={settings}
                   firebaseEmail={firebaseUser.email}
@@ -921,6 +968,7 @@ function UnifiedPortalApp() {
               {activeTab === 'cartes' && allowedTabs.includes('cartes') && (
                 <CartesView
                   members={scopedMembers}
+                  cardRequests={scopedCardRequests}
                   currentUser={currentUser}
                   settings={settings}
                   firebaseEmail={firebaseUser.email}
@@ -952,6 +1000,7 @@ function UnifiedPortalApp() {
                   users={users}
                   auditLogs={auditLogs}
                   members={scopedMembers}
+                  cardRequests={scopedCardRequests}
                   cotisations={scopedCotisations}
                   structures={scopedStructures}
                   currentUser={currentUser}

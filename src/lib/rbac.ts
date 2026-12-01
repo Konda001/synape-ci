@@ -1,5 +1,6 @@
 import { isFullAccessSgEmail } from '../data/ivoryCoastRegions';
 import {
+  CardRequest,
   CotisationRecord,
   MemberDossier,
   NavSectionId,
@@ -208,6 +209,36 @@ export function scopeStructuresForUser(
       : [];
   }
   return [];
+}
+
+export function scopeCardRequestsForUser(
+  requests: CardRequest[],
+  user: UserAccount | null | undefined,
+  firebaseEmail?: string | null,
+): CardRequest[] {
+  if (!user) return [];
+  if (isSecretaryGeneral(user, firebaseEmail)) return requests;
+  if (user.status !== 'actif') {
+    return requests.filter((r) => r.requestedBy === user.uid);
+  }
+
+  switch (user.role) {
+    case 'admin_national':
+    case 'operateur_cartes':
+      return requests;
+    case 'responsable_regional':
+      return user.assignedRegion
+        ? requests.filter((r) => r.region === user.assignedRegion)
+        : requests.filter((r) => r.requestedBy === user.uid);
+    case 'responsable_section':
+      return user.assignedSection
+        ? requests.filter((r) => r.section === user.assignedSection)
+        : user.assignedRegion
+          ? requests.filter((r) => r.region === user.assignedRegion)
+          : requests.filter((r) => r.requestedBy === user.uid);
+    default:
+      return requests.filter((r) => r.requestedBy === user.uid);
+  }
 }
 
 export function canValidateDossiers(

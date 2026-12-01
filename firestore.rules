@@ -91,6 +91,16 @@ service cloud.firestore {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
+    // Reject dangerous URI schemes (javascript:, data:text/html, data:image/svg+xml, etc.)
+    function isSafePhotoUrl(val) {
+      return val is string && val.size() <= 120000 && (
+        val == '' ||
+        val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$') ||
+        val.matches('^https://[^\\s"\'<>]{4,512}$') ||
+        val.matches('^/[a-zA-Z0-9_\\-./]{4,240}\\.(jpg|jpeg|png|webp)$')
+      );
+    }
+
     // 3. Entity Validation Blueprints
 
     function isValidUserAccount(data) {
@@ -134,8 +144,9 @@ service cloud.firestore {
         'id', 'matricule', 'firstName', 'lastName', 'gender', 'dateOfBirth',
         'cniNumber', 'phone', 'email', 'photoUrl', 'region', 'department',
         'section', 'establishment', 'functionTitle', 'staffCategory',
-        'status', 'cardStatus', 'qrToken', 'rejectionReason', 'createdBy',
-        'authorizedUids', 'createdAt', 'updatedAt', 'validatedBy', 'validatedAt'
+        'status', 'cardStatus', 'cardTemplate', 'cardRequested', 'qrToken',
+        'rejectionReason', 'createdBy', 'authorizedUids', 'createdAt',
+        'updatedAt', 'validatedBy', 'validatedAt'
       ]) &&
       isValidId(data.id) &&
       isStringBounded(data.matricule, 0, 40) &&
@@ -146,7 +157,7 @@ service cloud.firestore {
       isStringBounded(data.cniNumber, 4, 40) &&
       isStringBounded(data.phone, 6, 30) &&
       isStringBounded(data.email, 0, 160) &&
-      isStringBounded(data.photoUrl, 0, 120000) &&
+      isSafePhotoUrl(data.photoUrl) &&
       isStringBounded(data.region, 2, 80) &&
       isStringBounded(data.department, 2, 80) &&
       isStringBounded(data.section, 2, 80) &&
@@ -161,6 +172,8 @@ service cloud.firestore {
       ] &&
       data.status in ['en_attente', 'actif', 'suspendu', 'radie', 'rejete'] &&
       data.cardStatus in ['non_emise', 'a_produire', 'produite', 'distribuee', 'revoquee'] &&
+      (!('cardTemplate' in data) || data.cardTemplate in ['modele_1', 'modele_2']) &&
+      (!('cardRequested' in data) || data.cardRequested is bool) &&
       isStringBounded(data.qrToken, 0, 128) &&
       (!('rejectionReason' in data) || isStringBounded(data.rejectionReason, 0, 300)) &&
       (!('validatedBy' in data) || isStringBounded(data.validatedBy, 0, 128)) &&
@@ -183,7 +196,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'qrToken', 'matricule', 'fullName', 'region', 'section',
         'establishment', 'functionTitle', 'photoUrl', 'memberStatus',
-        'cardStatus', 'issuedAt', 'expiresAt', 'updatedAt'
+        'cardStatus', 'cardTemplate', 'ownerUid', 'issuedAt', 'expiresAt', 'updatedAt'
       ]) &&
       isValidId(data.qrToken) &&
       isStringBounded(data.matricule, 6, 40) &&
@@ -192,12 +205,72 @@ service cloud.firestore {
       isStringBounded(data.section, 2, 80) &&
       isStringBounded(data.establishment, 2, 140) &&
       isStringBounded(data.functionTitle, 2, 80) &&
-      isStringBounded(data.photoUrl, 0, 120000) &&
+      isSafePhotoUrl(data.photoUrl) &&
       data.memberStatus in ['en_attente', 'actif', 'suspendu', 'radie', 'rejete'] &&
       data.cardStatus in ['non_emise', 'a_produire', 'produite', 'distribuee', 'revoquee'] &&
+      (!('cardTemplate' in data) || data.cardTemplate in ['modele_1', 'modele_2']) &&
+      (!('ownerUid' in data) || isValidId(data.ownerUid)) &&
       isStringBounded(data.issuedAt, 4, 40) &&
       isStringBounded(data.expiresAt, 4, 40) &&
       data.updatedAt is timestamp;
+    }
+
+    function isValidCardRequest(data) {
+      return data.keys().hasAll([
+        'id', 'memberId', 'matricule', 'fullName', 'region', 'section',
+        'establishment', 'functionTitle', 'photoUrl', 'cardTemplate',
+        'requestType', 'status', 'notes', 'rejectionReason',
+        'requestedBy', 'authorizedUids', 'processedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'memberId', 'matricule', 'fullName', 'region', 'section',
+        'establishment', 'functionTitle', 'photoUrl', 'cardTemplate',
+        'requestType', 'status', 'notes', 'rejectionReason',
+        'requestedBy', 'authorizedUids', 'processedBy', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.memberId) &&
+      isStringBounded(data.matricule, 0, 40) &&
+      isStringBounded(data.fullName, 2, 160) &&
+      isStringBounded(data.region, 2, 80) &&
+      isStringBounded(data.section, 2, 80) &&
+      isStringBounded(data.establishment, 2, 140) &&
+      isStringBounded(data.functionTitle, 2, 80) &&
+      isSafePhotoUrl(data.photoUrl) &&
+      data.cardTemplate in ['modele_1', 'modele_2'] &&
+      data.requestType in ['premiere_carte', 'renouvellement', 'duplicata_perte'] &&
+      data.status in ['en_attente', 'en_production', 'prete', 'remise', 'rejetee'] &&
+      isStringBounded(data.notes, 0, 300) &&
+      isStringBounded(data.rejectionReason, 0, 300) &&
+      isValidId(data.requestedBy) &&
+      data.authorizedUids is list &&
+      data.authorizedUids.size() >= 1 &&
+      data.authorizedUids.size() <= 20 &&
+      data.authorizedUids[0] is string &&
+      isStringBounded(data.processedBy, 0, 120) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidOfficerRouting(data) {
+      return data.keys().hasAll(['id', 'scopeType', 'region', 'uids', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'scopeType', 'region', 'uids', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.scopeType in ['national', 'card_operators', 'region'] &&
+        isStringBounded(data.region, 0, 80) &&
+        data.uids is list &&
+        data.uids.size() <= 20 &&
+        (data.uids.size() == 0 || data.uids[0] is string) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCniLock(data) {
+      return data.keys().hasAll(['cniKey', 'ownerUid', 'memberId', 'createdAt']) &&
+        data.keys().hasOnly(['cniKey', 'ownerUid', 'memberId', 'createdAt']) &&
+        isValidId(data.cniKey) &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.memberId) &&
+        data.createdAt is timestamp;
     }
 
     function isValidStructureUnit(data) {
@@ -446,14 +519,7 @@ service cloud.firestore {
             incoming().status == 'en_attente' &&
             incoming().cardStatus == 'non_emise' &&
             incoming().matricule == '' &&
-            incoming().qrToken == '' &&
-            (
-              isNationalAdmin() ||
-              (isRegionalOfficer() && incoming().region == userRecord().assignedRegion) ||
-              (isSectionOfficer() && incoming().section == userRecord().assignedSection) ||
-              // Self-enrollment by any verified member (personal dossier only)
-              incoming().authorizedUids.size() == 1
-            )
+            incoming().qrToken == ''
           )
         );
 
@@ -470,25 +536,62 @@ service cloud.firestore {
           (
             (isNationalAdmin() || (isRegionalOfficer() && existing().region == userRecord().assignedRegion)) &&
             incoming().status != 'radie' &&
+            existing().createdBy in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'cardStatus', 'matricule', 'qrToken', 'rejectionReason',
-              'validatedBy', 'validatedAt', 'updatedAt'
+              'status', 'cardStatus', 'cardTemplate', 'cardRequested', 'photoUrl',
+              'matricule', 'qrToken', 'rejectionReason', 'validatedBy', 'validatedAt',
+              'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
             isCardOperator() &&
             existing().status == 'actif' &&
             incoming().status == 'actif' &&
-            incoming().cardStatus in ['produite', 'distribuee'] &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['cardStatus', 'updatedAt'])
+            incoming().cardStatus in ['a_produire', 'produite', 'distribuee'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'cardStatus', 'cardTemplate', 'cardRequested', 'updatedAt'
+            ])
           ) ||
           (
             existing().createdBy == request.auth.uid &&
             existing().status == 'en_attente' &&
             incoming().status == 'en_attente' &&
             incoming().cardStatus == 'non_emise' &&
+            request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'phone', 'email', 'establishment', 'functionTitle', 'photoUrl', 'updatedAt'
+              'phone', 'email', 'establishment', 'functionTitle', 'photoUrl',
+              'cardTemplate', 'cardRequested', 'authorizedUids', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().createdBy == request.auth.uid &&
+            existing().status == 'rejete' &&
+            incoming().status == 'en_attente' &&
+            incoming().cardStatus == 'non_emise' &&
+            request.auth.uid in incoming().authorizedUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'phone', 'email', 'establishment', 'functionTitle', 'photoUrl',
+              'cardTemplate', 'cardRequested', 'rejectionReason', 'authorizedUids', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().createdBy == request.auth.uid &&
+            existing().status == 'actif' &&
+            incoming().status == 'actif' &&
+            existing().cardStatus in ['non_emise', 'a_produire', 'revoquee'] &&
+            incoming().cardStatus == existing().cardStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'photoUrl', 'cardTemplate', 'cardRequested', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().createdBy == request.auth.uid &&
+            existing().status == 'actif' &&
+            incoming().status == 'actif' &&
+            existing().cardStatus in ['produite', 'distribuee'] &&
+            incoming().cardStatus == existing().cardStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'cardTemplate', 'cardRequested', 'updatedAt'
             ])
           )
         );
@@ -513,13 +616,160 @@ service cloud.firestore {
         isValidCardVerification(incoming()) &&
         incoming().qrToken == existing().qrToken &&
         incoming().updatedAt == request.time &&
-        (isNationalAdmin() || isRegionalOfficer() || isCardOperator()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly([
-          'fullName', 'region', 'section', 'establishment', 'functionTitle',
-          'photoUrl', 'memberStatus', 'cardStatus', 'issuedAt', 'expiresAt', 'updatedAt'
-        ]);
+        (
+          (
+            (isNationalAdmin() || isRegionalOfficer() || isCardOperator()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'region', 'section', 'establishment', 'functionTitle',
+              'photoUrl', 'memberStatus', 'cardStatus', 'cardTemplate', 'ownerUid',
+              'issuedAt', 'expiresAt', 'updatedAt'
+            ])
+          ) ||
+          (
+            'ownerUid' in existing() &&
+            existing().ownerUid == request.auth.uid &&
+            existing().memberStatus == 'actif' &&
+            existing().cardStatus in ['non_emise', 'a_produire'] &&
+            incoming().memberStatus == existing().memberStatus &&
+            incoming().cardStatus == existing().cardStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'photoUrl', 'cardTemplate', 'updatedAt'
+            ])
+          )
+        );
 
       allow delete: if isValidId(qrToken) && isSecretaryGeneral();
+    }
+
+    // /card_requests/{requestId} — Wide-scale Card Requests (New Card, Renewal, Duplicate)
+    match /card_requests/{requestId} {
+      allow get: if isValidId(requestId) && isVerifiedEmail() && (
+        isSecretaryGeneral() ||
+        isNationalAdmin() ||
+        resource.data.requestedBy == request.auth.uid ||
+        (isRegionalOfficer() && resource.data.region == userRecord().assignedRegion) ||
+        (isSectionOfficer() && resource.data.section == userRecord().assignedSection) ||
+        isCardOperator()
+      );
+
+      allow list: if isBootstrappedAdmin() || (
+        isVerifiedEmail() && (
+          resource.data.requestedBy == request.auth.uid ||
+          (resource.data.authorizedUids is list && request.auth.uid in resource.data.authorizedUids)
+        )
+      );
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(requestId) &&
+        isValidCardRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().requestedBy == request.auth.uid &&
+        request.auth.uid in incoming().authorizedUids &&
+        incoming().status == 'en_attente' &&
+        incoming().processedBy == '' &&
+        incoming().rejectionReason == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/members/$(incoming().memberId)) &&
+        (
+          isSecretaryGeneral() ||
+          isNationalAdmin() ||
+          (
+            getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.createdBy == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.status in ['en_attente', 'actif', 'rejete'] &&
+            incoming().region == getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.region &&
+            incoming().section == getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.section &&
+            incoming().matricule == getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.matricule
+          )
+        );
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(requestId) &&
+        isValidCardRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().memberId == existing().memberId &&
+        incoming().requestedBy == existing().requestedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSecretaryGeneral() ||
+          (
+            (
+              isNationalAdmin() ||
+              (isRegionalOfficer() && existing().region == userRecord().assignedRegion)
+            ) &&
+            existing().requestedBy in incoming().authorizedUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'matricule', 'cardTemplate', 'photoUrl', 'rejectionReason',
+              'processedBy', 'authorizedUids', 'updatedAt'
+            ])
+          ) ||
+          (
+            isCardOperator() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cardTemplate', 'photoUrl', 'rejectionReason',
+              'processedBy', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().requestedBy == request.auth.uid &&
+            existing().status == 'en_attente' &&
+            incoming().status == 'en_attente' &&
+            request.auth.uid in incoming().authorizedUids &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'photoUrl', 'cardTemplate', 'notes', 'authorizedUids', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().requestedBy == request.auth.uid &&
+            existing().status == 'en_production' &&
+            incoming().status == 'en_production' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'photoUrl', 'cardTemplate', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(requestId) && isSecretaryGeneral();
+    }
+
+    // /officer_routing/{scopeId} — Non-PII Officer UID Routing Table
+    match /officer_routing/{scopeId} {
+      allow get: if isValidId(scopeId) && isVerifiedEmail();
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(scopeId) &&
+        isValidOfficerRouting(incoming()) &&
+        incoming().id == scopeId &&
+        incoming().updatedAt == request.time &&
+        isSecretaryGeneral();
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(scopeId) &&
+        isValidOfficerRouting(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        isSecretaryGeneral();
+
+      allow delete: if false;
+    }
+
+    // /cni_locks/{cniKey} — Non-PII National CNI Uniqueness Index
+    match /cni_locks/{cniKey} {
+      allow get: if isValidId(cniKey) && isVerifiedEmail();
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(cniKey) &&
+        isValidCniLock(incoming()) &&
+        incoming().cniKey == cniKey &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/members/$(incoming().memberId));
+
+      allow update: if false;
+      allow delete: if isValidId(cniKey) && isSecretaryGeneral();
     }
 
     // /structures/{structureId} — Territorial Units (Scoped to union officers)

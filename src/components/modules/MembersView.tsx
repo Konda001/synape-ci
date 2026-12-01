@@ -413,6 +413,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               {/* 3D Card Preview */}
               <div className="flex flex-col items-center">
                 <MemberCard3D
+                  template={selectedMember.cardTemplate || 'modele_2'}
                   data={{
                     matricule: selectedMember.matricule,
                     fullName: `${selectedMember.lastName} ${selectedMember.firstName}`,

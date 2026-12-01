@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { Globe, Layers, Mail, Phone, RotateCw } from 'lucide-react';
 import { OFFICIAL_LOGO_URL, SynapeciCrest } from '../ui/SynapeciCrest';
+import { ElasticCardText } from '../ui/ElasticCardText';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import { MemberStatus, CardStatus } from '../../types/synapeci';
 
@@ -76,12 +77,12 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
         {/* Top Emerald Banner */}
         <div className="relative z-10 bg-gradient-to-r from-[#065F2C] via-[#0E7C3A] to-[#0A6C32] text-white px-3.5 pt-2 pb-1.5 flex items-center gap-2.5 border-b border-white/30">
           <SynapeciCrest className="w-10 h-10 shrink-0 border-white/70" />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="text-lg font-extrabold tracking-wide leading-none">
               SYNAPE-CI
             </div>
-            <div className="text-[9.5px] font-medium text-emerald-50/95 leading-tight mt-0.5 truncate">
-              Syndicat National du Personnel de l&apos;Enseignement Privé
+            <div className="flex min-w-0 mt-0.5 text-[10.5px] font-medium text-emerald-50/95 leading-tight">
+              <ElasticCardText text="Syndicat National du Personnel de l'Enseignement Privé" />
             </div>
           </div>
         </div>
@@ -102,7 +103,7 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </div>
 
           {/* CARTE DE MEMBRE strip */}
-          <div className="relative z-10 bg-[#0B6E34] text-white px-4 py-1 pr-28 border-b-2 border-[#DF5200]">
+          <div className="relative z-10 bg-[#0B6E34] text-white px-4 py-1 pr-[106px] border-b-2 border-[#DF5200]">
             <span className="text-xs font-extrabold tracking-wider">
               CARTE DE MEMBRE
             </span>
@@ -134,36 +135,44 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </div>
 
           {/* Middle Body Rows */}
-          <div className="relative z-10 pr-28 pt-1.5 pb-1 space-y-1">
+          <div className="relative z-10 pr-[106px] pt-1 pb-0.5 space-y-1">
             {/* Orange-to-transparent N° Ribbon */}
             <div
-              className="px-3.5 py-0.5 text-[11px] font-bold text-white"
+              className="px-3.5 py-0.5 text-[11.5px] font-bold text-white flex items-baseline gap-1"
               style={{
                 background:
                   'linear-gradient(90deg, #DF5200 0%, #EA6A15 62%, rgba(255,255,255,0) 100%)',
               }}
             >
-              <span className="font-mono-tabular">
-                N° : {isUnissued ? 'EN ATTENTE' : data.matricule}
-              </span>
+              <span className="font-mono-tabular shrink-0">N° :</span>
+              <ElasticCardText
+                text={isUnissued ? 'EN ATTENTE' : data.matricule}
+                className="font-mono-tabular"
+              />
             </div>
 
-            <div className="px-3.5 space-y-0.5 text-[10.5px] leading-snug">
-              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+            <div className="px-3.5 space-y-[3px] text-[11.5px] sm:text-[12px] leading-tight">
+              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
                 <span className="font-bold text-[#DF5200] shrink-0">Nom :</span>
-                <span className="font-bold text-[#111827] truncate">{data.fullName}</span>
+                <ElasticCardText text={data.fullName} className="font-bold text-[#111827]" />
               </div>
-              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
                 <span className="font-bold text-[#DF5200] shrink-0">Fonction :</span>
-                <span className="font-semibold text-slate-800 truncate">{data.functionTitle}</span>
+                <ElasticCardText
+                  text={data.functionTitle}
+                  className="font-semibold text-slate-800"
+                />
               </div>
-              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
                 <span className="font-bold text-[#DF5200] shrink-0">Établissement :</span>
-                <span className="font-medium text-slate-800 truncate">{data.establishment}</span>
+                <ElasticCardText
+                  text={data.establishment}
+                  className="font-medium text-slate-800"
+                />
               </div>
-              <div className="flex items-baseline gap-1 truncate">
+              <div className="flex items-baseline gap-1 min-w-0">
                 <span className="font-bold text-[#DF5200] shrink-0">DRENA :</span>
-                <span className="font-semibold text-[#0E7C3A] truncate">{displayDrena}</span>
+                <ElasticCardText text={displayDrena} className="font-semibold text-[#0E7C3A]" />
               </div>
             </div>
           </div>
@@ -171,7 +180,7 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           {/* Bottom QR + Signatures */}
           <div className="relative z-20 px-3.5 pb-1 flex items-end justify-between gap-2">
             <div className="flex items-end gap-3">
-              <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-2">
+              <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1.5">
                 {qrDataUrl ? (
                   <img
                     src={qrDataUrl}
@@ -186,27 +195,27 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
               </div>
 
               <div className="pb-0.5">
-                <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+                <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
                   Signature SG
                 </div>
-                <div className="text-[8.5px] text-slate-500 mt-0.5 truncate max-w-[115px]">
-                  {data.secretaryGeneral || 'KOFFI Brou Sylvain'}
+                <div className="w-[132px] text-[9.5px] text-slate-600 mt-0.5 flex">
+                  <ElasticCardText text={data.secretaryGeneral || 'KOFFI Brou Sylvain'} />
                 </div>
               </div>
             </div>
 
             <div className="pb-0.5 pr-1 text-right">
-              <div className="text-[10px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+              <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
                 Signature du Membre
               </div>
-              <div className="text-[8.5px] text-slate-500 mt-0.5">Titulaire</div>
+              <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
             </div>
           </div>
         </div>
 
         {/* Bottom Green-to-Orange Legal Strip */}
         <div
-          className="relative z-10 px-4 py-1 text-center text-[10px] italic font-medium text-white"
+          className="relative z-10 px-4 py-1 text-center text-[10.5px] italic font-medium text-white"
           style={{
             background: 'linear-gradient(90deg, #07632E 0%, #0E7C3A 60%, #DF5200 100%)',
           }}
@@ -226,14 +235,14 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
     <div className="w-full h-full bg-white flex flex-col justify-between relative overflow-hidden select-none">
       {/* Header Band — Charcoal + Logo + Ivorian Flag */}
       <div className="relative z-10 bg-[#111827] text-white px-3.5 pt-2 pb-1.5 flex items-center justify-between gap-2 border-b border-white/20">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <SynapeciCrest className="w-9 h-9 shrink-0 border-white/60" />
-          <div className="min-w-0">
-            <div className="text-base font-extrabold tracking-wide leading-none">
+          <div className="min-w-0 flex-1">
+            <div className="text-lg font-extrabold tracking-wide leading-none">
               SYNAPE-CI
             </div>
-            <div className="text-[9px] font-medium text-slate-300 leading-tight mt-0.5 truncate">
-              Syndicat National du Personnel de l&apos;Enseignement Privé
+            <div className="flex min-w-0 mt-0.5 text-[10.5px] font-medium text-slate-300 leading-tight">
+              <ElasticCardText text="Syndicat National du Personnel de l'Enseignement Privé" />
             </div>
           </div>
         </div>
@@ -260,14 +269,14 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
         </div>
 
         {/* CARTE DE MEMBRE Sub-strip */}
-        <div className="relative z-10 bg-[#1E293B] text-white px-3.5 py-0.5 pr-28 border-b-2 border-[#DF5200] flex items-center justify-between">
-          <span className="text-[11px] font-extrabold tracking-wider">
+        <div className="relative z-10 bg-[#1E293B] text-white px-3.5 py-0.5 pr-[104px] border-b-2 border-[#DF5200] flex items-center justify-between">
+          <span className="text-xs font-extrabold tracking-wider">
             CARTE DE MEMBRE
           </span>
         </div>
 
         {/* Right Overlapping Portrait */}
-        <div className="absolute right-3 top-2 w-[88px] h-[106px] rounded bg-white p-1 border border-slate-300 shadow-md z-20">
+        <div className="absolute right-2.5 top-1.5 w-[88px] h-[106px] rounded bg-white p-1 border border-slate-300 shadow-md z-20">
           <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
             {data.photoUrl ? (
               <img
@@ -292,36 +301,44 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
         </div>
 
         {/* Middle Info Rows */}
-        <div className="relative z-10 pr-28 pt-1 pb-0.5 space-y-1">
+        <div className="relative z-10 pr-[104px] pt-1 pb-0.5 space-y-1">
           {/* N° Ribbon */}
           <div
-            className="px-3.5 py-0.5 text-[10.5px] font-bold text-white"
+            className="px-3.5 py-0.5 text-[11.5px] font-bold text-white flex items-baseline gap-1"
             style={{
               background:
                 'linear-gradient(90deg, #111827 0%, #DF5200 62%, rgba(255,255,255,0) 100%)',
             }}
           >
-            <span className="font-mono-tabular">
-              N° : {isUnissued ? 'EN ATTENTE' : data.matricule}
-            </span>
+            <span className="font-mono-tabular shrink-0">N° :</span>
+            <ElasticCardText
+              text={isUnissued ? 'EN ATTENTE' : data.matricule}
+              className="font-mono-tabular"
+            />
           </div>
 
-          <div className="px-3.5 space-y-0.5 text-[10.5px] leading-snug">
-            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+          <div className="px-3.5 space-y-[3px] text-[11.5px] sm:text-[12px] leading-tight">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
               <span className="font-bold text-[#111827] shrink-0">Nom :</span>
-              <span className="font-bold text-[#111827] truncate">{data.fullName}</span>
+              <ElasticCardText text={data.fullName} className="font-bold text-[#111827]" />
             </div>
-            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
               <span className="font-bold text-[#DF5200] shrink-0">Fonction :</span>
-              <span className="font-semibold text-slate-800 truncate">{data.functionTitle}</span>
+              <ElasticCardText
+                text={data.functionTitle}
+                className="font-semibold text-slate-800"
+              />
             </div>
-            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 truncate">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
               <span className="font-bold text-[#DF5200] shrink-0">Établissement :</span>
-              <span className="font-medium text-slate-800 truncate">{data.establishment}</span>
+              <ElasticCardText
+                text={data.establishment}
+                className="font-medium text-slate-800"
+              />
             </div>
-            <div className="flex items-baseline gap-1 truncate">
+            <div className="flex items-baseline gap-1 min-w-0">
               <span className="font-bold text-[#DF5200] shrink-0">DRENA :</span>
-              <span className="font-semibold text-[#0E7C3A] truncate">{displayDrena}</span>
+              <ElasticCardText text={displayDrena} className="font-semibold text-[#0E7C3A]" />
             </div>
           </div>
         </div>
@@ -329,41 +346,41 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
         {/* Bottom QR + Signatures */}
         <div className="relative z-20 px-3.5 pb-1 flex items-end justify-between gap-2">
           <div className="flex items-end gap-2.5">
-            <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1.5">
+            <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
                   alt={`QR ${data.matricule}`}
-                  className="w-11 h-11 block"
+                  className="w-12 h-12 block"
                 />
               ) : (
-                <div className="w-11 h-11 bg-slate-100 flex items-center justify-center text-[9px] text-slate-500">
+                <div className="w-12 h-12 bg-slate-100 flex items-center justify-center text-[9px] text-slate-500">
                   QR
                 </div>
               )}
             </div>
 
             <div className="pb-0.5">
-              <div className="text-[9.5px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+              <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
                 Signature SG
               </div>
-              <div className="text-[8.5px] text-slate-500 mt-0.5 truncate max-w-[115px]">
-                {data.secretaryGeneral || 'KOFFI Brou Sylvain'}
+              <div className="w-[132px] text-[9.5px] text-slate-600 mt-0.5 flex">
+                <ElasticCardText text={data.secretaryGeneral || 'KOFFI Brou Sylvain'} />
               </div>
             </div>
           </div>
 
           <div className="pb-0.5 pr-1 text-right">
-            <div className="text-[9.5px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
+            <div className="text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1">
               Signature du Membre
             </div>
-            <div className="text-[8.5px] text-slate-500 mt-0.5">Titulaire</div>
+            <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
           </div>
         </div>
       </div>
 
       {/* Bottom Legal Charcoal Strip */}
-      <div className="relative z-10 bg-[#111827] border-t-2 border-[#0E7C3A] px-4 py-1 text-center text-[9.5px] italic font-medium text-slate-100">
+      <div className="relative z-10 bg-[#111827] border-t-2 border-[#0E7C3A] px-4 py-1 text-center text-[10.5px] italic font-medium text-slate-100">
         Toute falsification expose à des poursuites.
       </div>
     </div>
@@ -394,7 +411,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
 
         {/* Top Green-to-Orange Motto Banner */}
         <div
-          className="relative z-10 px-4 py-2 text-center text-white font-extrabold text-xs tracking-wider"
+          className="relative z-10 px-4 py-2 text-center text-white font-extrabold text-[13px] tracking-wider"
           style={{
             background: 'linear-gradient(90deg, #07632E 0%, #0E7C3A 58%, #DF5200 100%)',
           }}
@@ -403,7 +420,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
         </div>
 
         {/* Bulleted Syndical Commitments */}
-        <div className="relative z-10 px-5 py-2 space-y-1 text-[11px] italic font-medium text-slate-800">
+        <div className="relative z-10 px-5 py-2 space-y-1.5 text-[12px] sm:text-[12.5px] italic font-medium text-slate-800">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
             <span>Assistance et Protection des membres.</span>
@@ -420,7 +437,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
 
         {/* Middle Contact Band + Authenticity Status */}
         <div className="relative z-10 px-5 py-2 bg-slate-100/60 border-y border-slate-200/70 flex items-center justify-between gap-2">
-          <div className="space-y-1 text-[10.5px] font-semibold text-[#111827]">
+          <div className="space-y-1.5 text-[11.5px] sm:text-[12px] font-semibold text-[#111827]">
             <div className="flex items-center gap-2">
               <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
                 <Phone className="w-2.5 h-2.5" />
@@ -441,11 +458,11 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
             </div>
           </div>
 
-          <div className="text-right text-[9.5px] space-y-0.5 shrink-0">
+          <div className="text-right text-[10.5px] space-y-0.5 shrink-0">
             <div className={`font-mono font-bold ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
               {isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE'}
             </div>
-            <div className="font-mono-tabular text-slate-500">
+            <div className="font-mono-tabular text-slate-600">
               Exp. {data.expiresAt || '2029-01-15'}
             </div>
           </div>
@@ -453,12 +470,15 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
 
         {/* Bottom Solid Orange Headquarters Strip */}
         <div
-          className="relative z-10 px-4 py-1.5 text-center text-white text-xs font-bold italic"
+          className="relative z-10 px-4 py-1.5 text-center text-white text-[12.5px] font-bold italic flex items-center justify-center"
           style={{
             background: 'linear-gradient(90deg, #D94E00 0%, #F97316 50%, #DF5200 100%)',
           }}
         >
-          Siège : {data.headquarters || 'Cocody, Abidjan'}
+          <ElasticCardText
+            align="center"
+            text={`Siège : ${data.headquarters || 'Cocody, Abidjan'}`}
+          />
         </div>
       </div>
     );
@@ -469,7 +489,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
     <div className="relative w-full h-full bg-[#F3F6F9] text-[#111827] flex flex-col justify-between overflow-hidden select-none">
       {/* Top Black Security Strip */}
       <div className="relative z-10 h-8 bg-[#0B0F17] border-b-2 border-[#0E7C3A] flex items-center justify-center px-4 shrink-0">
-        <span className="text-xs font-extrabold tracking-wider text-white">
+        <span className="text-[13px] font-extrabold tracking-wider text-white">
           DÉFENSE - DIGNITÉ - SOLIDARITÉ
         </span>
       </div>
@@ -490,7 +510,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
         </div>
 
         {/* Bulleted Syndical Commitments */}
-        <div className="relative z-10 px-5 pt-2.5 pb-1.5 space-y-1 text-[11px] italic font-medium text-slate-800">
+        <div className="relative z-10 px-5 pt-2.5 pb-1.5 space-y-1.5 text-[12px] sm:text-[12.5px] italic font-medium text-slate-800">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
             <span>Assistance et Protection des membres.</span>
@@ -507,7 +527,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
 
         {/* Middle Contact Band + Validity Status */}
         <div className="relative z-10 px-5 py-2 bg-white/55 border-y border-slate-200/80 flex items-center justify-between gap-2">
-          <div className="space-y-1 text-[10.5px] font-semibold text-[#111827]">
+          <div className="space-y-1.5 text-[11.5px] sm:text-[12px] font-semibold text-[#111827]">
             <div className="flex items-center gap-2">
               <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
                 <Phone className="w-2.5 h-2.5" />
@@ -528,14 +548,14 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
             </div>
           </div>
 
-          <div className="text-right text-[9.5px] space-y-0.5 shrink-0">
-            <div className={`font-mono font-bold ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
+          <div className="text-right text-[10px] space-y-0.5 shrink-0">
+            <div className={`font-mono font-bold text-[10.5px] ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
               {isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE'}
             </div>
-            <div className="font-mono-tabular text-slate-500">
+            <div className="font-mono-tabular text-slate-600">
               Dél. {data.issuedAt || '2026-01-15'}
             </div>
-            <div className="font-mono-tabular text-slate-600 font-semibold">
+            <div className="font-mono-tabular text-slate-700 font-semibold">
               Exp. {data.expiresAt || '2029-01-15'}
             </div>
           </div>
@@ -543,11 +563,12 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
       </div>
 
       {/* Bottom Black Security Strip */}
-      <div className="relative z-10 h-8 bg-[#0B0F17] border-t-2 border-[#DF5200] flex items-center justify-between px-4 text-[10.5px] text-white shrink-0">
-        <span className="font-bold italic truncate pr-2">
-          Siège : {data.headquarters || 'Cocody, Abidjan'}
-        </span>
-        <span className="font-mono-tabular text-[9.5px] font-semibold text-emerald-400 shrink-0">
+      <div className="relative z-10 h-8 bg-[#0B0F17] border-t-2 border-[#DF5200] flex items-center justify-between gap-2 px-4 text-[11.5px] text-white shrink-0">
+        <div className="flex items-baseline gap-1 flex-1 min-w-0 font-bold italic">
+          <span className="shrink-0">Siège :</span>
+          <ElasticCardText text={data.headquarters || 'Cocody, Abidjan'} />
+        </div>
+        <span className="font-mono-tabular text-[10px] font-semibold text-emerald-400 shrink-0">
           {data.qrToken || 'SYNAPE-CI'}
         </span>
       </div>

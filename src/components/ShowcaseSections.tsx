@@ -23,9 +23,15 @@ import {
   Settings,
   Map,
 } from 'lucide-react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { resolveAssetUrl } from '../lib/assetUrl';
+import {
+  buildCniLockKey,
+  resolveAuthorizedUidsForRegion,
+  sanitizePhotoUrlForFirestore,
+} from '../lib/memberFirebaseHelpers';
+import { WorkspaceTabId } from '../lib/rbac';
 import {
   EDUCATOR_PORTRAITS,
   IVORY_COAST_REGIONS,
@@ -40,6 +46,7 @@ import {
   SYNAPECI_MISSIONS,
 } from '../data/unionContent';
 import {
+  CardTemplateId,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -77,6 +84,8 @@ interface AdhesionDraft {
   functionTitle: string;
   staffCategory: StaffCategory;
   photoChoice: string;
+  cardTemplate?: CardTemplateId;
+  requestCardWithSignup?: boolean;
   pendingSubmit?: boolean;
 }
 
@@ -841,7 +850,7 @@ interface PublicAdhesionViewProps {
   signingIn: boolean;
   onSignIn: () => Promise<void>;
   onNavigateSite: (section: SiteSectionId) => void;
-  onOpenPlatformModule: (moduleId: NavSectionId) => void;
+  onOpenPlatformModule: (moduleId: WorkspaceTabId) => void;
 }
 
 function loadSavedDraft(): Partial<AdhesionDraft> | null {
@@ -886,6 +895,12 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [photoChoice, setPhotoChoice] = useState(
     initialDraft?.photoChoice || EDUCATOR_PORTRAITS.maleSenior,
   );
+  const [cardTemplate, setCardTemplate] = useState<CardTemplateId>(
+    initialDraft?.cardTemplate || 'modele_2',
+  );
+  const [requestCardWithSignup, setRequestCardWithSignup] = useState<boolean>(
+    initialDraft?.requestCardWithSignup ?? true,
+  );
   const [pendingAutoSubmit, setPendingAutoSubmit] = useState(Boolean(initialDraft?.pendingSubmit));
 
   const [submitting, setSubmitting] = useState(false);
@@ -915,6 +930,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         functionTitle,
         staffCategory,
         photoChoice,
+        cardTemplate,
+        requestCardWithSignup,
         pendingSubmit: pendingAutoSubmit,
       };
       window.sessionStorage.setItem(ADHESION_DRAFT_KEY, JSON.stringify(payload));
@@ -936,6 +953,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     functionTitle,
     staffCategory,
     photoChoice,
+    cardTemplate,
+    requestCardWithSignup,
     pendingAutoSubmit,
   ]);
 
@@ -989,13 +1008,42 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     }
 
     setSubmitting(true);
-    const memberId = `mem-${Date.now()}`;
-    const logId = `log-adh-${Date.now()}`;
+    const nowTs = Date.now();
+    const memberId = `mem-${nowTs}`;
+    const cardReqId = `req-card-${nowTs}`;
+    const logId = `log-adh-${nowTs}`;
     const safeLastName = lastName.trim().toUpperCase().slice(0, 80);
     const safeFirstName = firstName.trim().slice(0, 80);
+    const safeFullName = `${safeLastName} ${safeFirstName}`.slice(0, 160);
     const safeActorName = (actor.displayName || actor.email || 'Adhérent SYNAPE-CI').slice(0, 120);
+    const safePhotoUrl = sanitizePhotoUrlForFirestore(photoChoice, EDUCATOR_PORTRAITS.maleSenior);
+    const cniKey = buildCniLockKey(cniNumber);
 
     try {
+      // Cross-account CNI uniqueness check when strictDuplicateCheck is active
+      let canCreateCniLock = Boolean(cniKey);
+      if (cniKey) {
+        try {
+          const existingLock = await getDoc(doc(db, 'cni_locks', cniKey));
+          if (existingLock.exists()) {
+            canCreateCniLock = false;
+            if (settings?.strictDuplicateCheck !== false) {
+              setPendingAutoSubmit(false);
+              setSubmitting(false);
+              setFeedback({
+                type: 'err',
+                text: `Ce numéro CNI (${cniNumber.trim().toUpperCase()}) est déjà associé à un dossier enregistré dans le registre national SYNAPE-CI.`,
+              });
+              return;
+            }
+          }
+        } catch {
+          canCreateCniLock = false;
+        }
+      }
+
+      const authorizedUids = await resolveAuthorizedUidsForRegion(region, actor.uid);
+
       const batch = writeBatch(db);
       batch.set(doc(db, 'members', memberId), {
         id: memberId,
@@ -1007,7 +1055,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         cniNumber: cniNumber.trim().toUpperCase().slice(0, 40),
         phone: phone.trim().slice(0, 30),
         email: (email.trim() || actor.email || '').slice(0, 160),
-        photoUrl: photoChoice.slice(0, 120000),
+        photoUrl: safePhotoUrl,
         region: region.slice(0, 80),
         department: department.slice(0, 80),
         section: section.slice(0, 80),
@@ -1016,19 +1064,54 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         staffCategory,
         status: 'en_attente',
         cardStatus: 'non_emise',
+        cardTemplate,
+        cardRequested: requestCardWithSignup,
         qrToken: '',
         createdBy: actor.uid,
-        authorizedUids: [actor.uid],
+        authorizedUids,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
+      if (canCreateCniLock && cniKey) {
+        batch.set(doc(db, 'cni_locks', cniKey), {
+          cniKey,
+          ownerUid: actor.uid,
+          memberId,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      if (requestCardWithSignup) {
+        batch.set(doc(db, 'card_requests', cardReqId), {
+          id: cardReqId,
+          memberId,
+          matricule: '',
+          fullName: safeFullName,
+          region: region.slice(0, 80),
+          section: section.slice(0, 80),
+          establishment: establishment.trim().slice(0, 140),
+          functionTitle: functionTitle.trim().slice(0, 80),
+          photoUrl: safePhotoUrl,
+          cardTemplate,
+          requestType: 'premiere_carte',
+          status: 'en_attente',
+          notes: "Demande initiale jointe lors de l'inscription en ligne.",
+          rejectionReason: '',
+          requestedBy: actor.uid,
+          authorizedUids,
+          processedBy: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
-        action: 'DEPOT_ADHESION_PORTAIL',
+        action: requestCardWithSignup ? 'DEPOT_ADHESION_ET_CARTE' : 'DEPOT_ADHESION_PORTAIL',
         targetType: 'membre',
         targetId: memberId,
-        summary: `Demande d'adhésion en ligne soumise par ${safeLastName} ${safeFirstName} (${region}).`.slice(
+        summary: `Demande d'adhésion${requestCardWithSignup ? ' + carte officielle' : ''} soumise par ${safeFullName} (${region}).`.slice(
           0,
           300,
         ),
@@ -1045,7 +1128,9 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       setSubmittedDossierId(memberId);
       setFeedback({
         type: 'ok',
-        text: `Dossier ${memberId} enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`,
+        text: requestCardWithSignup
+          ? `Dossier ${memberId} et demande de carte (${cardTemplate === 'modele_1' ? 'Modèle 1' : 'Modèle 2'}) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
+          : `Dossier ${memberId} enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`,
       });
     } catch (error) {
       setPendingAutoSubmit(false);
@@ -1134,6 +1219,23 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         </div>
       </div>
 
+      {currentUser && members.length > 0 && !submittedDossierId && (
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <strong>Dossier existant détecté :</strong> Vous avez déjà un dossier enregistré (
+            {members[0].lastName} {members[0].firstName}). Pour modifier votre photo d&apos;identité
+            ou demander votre carte officielle, ouvrez votre espace personnel.
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenPlatformModule('mon_dossier')}
+            className="px-4 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-lg whitespace-nowrap shrink-0"
+          >
+            Ouvrir Mon Dossier &amp; Carte
+          </button>
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`p-4 rounded-xl border text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -1154,10 +1256,16 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
           {feedback.type === 'ok' && currentUser && (
             <button
               type="button"
-              onClick={() => onOpenPlatformModule('inscriptions')}
+              onClick={() =>
+                onOpenPlatformModule(
+                  currentUser.role !== 'membre' && currentUser.status === 'actif'
+                    ? 'inscriptions'
+                    : 'mon_dossier',
+                )
+              }
               className="px-4 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-lg whitespace-nowrap shrink-0"
             >
-              Suivre mon dossier dans la plateforme
+              Suivre mon dossier &amp; ma carte
             </button>
           )}
         </div>
@@ -1378,6 +1486,48 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
           {/* Choix du portrait + Options Galerie & Caméra (fond gris clair intelligent) */}
           <PortraitSelectorField value={photoChoice} onChange={setPhotoChoice} />
 
+          {/* Choix de la carte & Demande officielle CR80 */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  Préférence de carte officielle &amp; demande immédiate
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Choisissez le modèle de carte souhaité (recto-verso complet) et joignez la demande d&apos;édition.
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {(['modele_1', 'modele_2'] as CardTemplateId[]).map((tpl) => (
+                  <button
+                    key={tpl}
+                    type="button"
+                    onClick={() => setCardTemplate(tpl)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                      cardTemplate === tpl
+                        ? 'bg-[#0E7C3A] text-white border-[#0E7C3A]'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {tpl === 'modele_1' ? 'Modèle 1 · Institutionnel' : 'Modèle 2 · Vert & Orange'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-xs font-medium text-slate-800 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={requestCardWithSignup}
+                onChange={(e) => setRequestCardWithSignup(e.target.checked)}
+                className="w-4 h-4 rounded border-slate-300 text-[#0E7C3A] focus:ring-[#0E7C3A]"
+              />
+              <span>
+                Déposer automatiquement ma demande de carte syndicale CR80 avec cette inscription
+              </span>
+            </label>
+          </div>
+
           <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
               <FileCheck2 className="w-4 h-4 text-[#0E7C3A] shrink-0" />
@@ -1423,7 +1573,11 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             </p>
           </div>
 
-          <MemberCard3D data={liveCardPreview} />
+          <MemberCard3D
+            data={liveCardPreview}
+            template={cardTemplate}
+            onTemplateChange={setCardTemplate}
+          />
 
           <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
             <span>Déjà membre avec carte émise ?</span>
