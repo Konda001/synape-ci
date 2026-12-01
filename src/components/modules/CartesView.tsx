@@ -23,6 +23,7 @@ import {
   CardRequest,
   CardRequestStatus,
   CardStatus,
+  extractIsoDateFromFirestore,
   MemberDossier,
   PlatformSettings,
   UserAccount,
@@ -252,8 +253,12 @@ export const CartesView: React.FC<CartesViewProps> = ({
         qrToken: selectedMember.qrToken,
         memberStatus: selectedMember.status,
         cardStatus: selectedMember.cardStatus,
+        issuedAt: extractIsoDateFromFirestore(
+          selectedMember.validatedAt || selectedMember.createdAt,
+        ),
         secretaryGeneral: settings?.secretaryGeneral,
         stampModel: settings?.stampModel,
+        stampConfig: settings?.stampConfig,
         headquarters: settings?.headquarters,
       }
     : null;

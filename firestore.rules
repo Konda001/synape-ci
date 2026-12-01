@@ -143,7 +143,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'id', 'matricule', 'firstName', 'lastName', 'gender', 'dateOfBirth',
         'cniNumber', 'phone', 'email', 'photoUrl', 'memberSignatureUrl', 'region', 'department',
-        'section', 'establishment', 'functionTitle', 'staffCategory',
+        'section', 'establishment', 'functionTitle', 'teachingStartDate', 'staffCategory',
         'status', 'cardStatus', 'cardTemplate', 'cardRequested', 'qrToken',
         'rejectionReason', 'createdBy', 'authorizedUids', 'createdAt',
         'updatedAt', 'validatedBy', 'validatedAt'
@@ -164,6 +164,7 @@ service cloud.firestore {
       isStringBounded(data.section, 2, 80) &&
       isStringBounded(data.establishment, 2, 140) &&
       isStringBounded(data.functionTitle, 2, 80) &&
+      (!('teachingStartDate' in data) || isStringBounded(data.teachingStartDate, 0, 20)) &&
       data.staffCategory in [
         'Enseignant du secondaire',
         'Instituteur / Primaire',
@@ -356,6 +357,50 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidHexColor(val) {
+      return val is string && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidStampConfig(cfg) {
+      return cfg is map &&
+      cfg.keys().hasAll([
+        'fontFamily', 'fontWeight', 'fontScale', 'primaryColor', 'secondaryColor',
+        'showOuterBorder', 'showInnerBorder', 'showTopTitle', 'topTitleText',
+        'showBottomTitle', 'bottomTitleText', 'showCenterTitle', 'centerTitleText',
+        'showCenterSubtitle', 'centerSubtitleText', 'showOrnaments', 'rotationDeg', 'opacity'
+      ]) &&
+      cfg.keys().hasOnly([
+        'fontFamily', 'fontWeight', 'fontScale', 'primaryColor', 'secondaryColor',
+        'showOuterBorder', 'showInnerBorder', 'showTopTitle', 'topTitleText',
+        'showBottomTitle', 'bottomTitleText', 'showCenterTitle', 'centerTitleText',
+        'showCenterSubtitle', 'centerSubtitleText', 'showOrnaments', 'rotationDeg', 'opacity'
+      ]) &&
+      cfg.fontFamily in ['sans', 'serif', 'display', 'mono', 'classic'] &&
+      cfg.fontWeight in ['700', '800', '900'] &&
+      cfg.fontScale is number &&
+      cfg.fontScale >= 0.75 &&
+      cfg.fontScale <= 1.25 &&
+      isValidHexColor(cfg.primaryColor) &&
+      isValidHexColor(cfg.secondaryColor) &&
+      cfg.showOuterBorder is bool &&
+      cfg.showInnerBorder is bool &&
+      cfg.showTopTitle is bool &&
+      isStringBounded(cfg.topTitleText, 0, 120) &&
+      cfg.showBottomTitle is bool &&
+      isStringBounded(cfg.bottomTitleText, 0, 60) &&
+      cfg.showCenterTitle is bool &&
+      isStringBounded(cfg.centerTitleText, 0, 32) &&
+      cfg.showCenterSubtitle is bool &&
+      isStringBounded(cfg.centerSubtitleText, 0, 60) &&
+      cfg.showOrnaments is bool &&
+      cfg.rotationDeg is number &&
+      cfg.rotationDeg >= -25 &&
+      cfg.rotationDeg <= 25 &&
+      cfg.opacity is number &&
+      cfg.opacity >= 0.35 &&
+      cfg.opacity <= 1;
+    }
+
     function isValidPlatformSettings(data) {
       return data.keys().hasAll([
         'id', 'unionName', 'acronym', 'headquarters', 'secretaryGeneral',
@@ -364,7 +409,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'unionName', 'acronym', 'headquarters', 'secretaryGeneral',
-        'stampModel', 'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
+        'stampModel', 'stampConfig', 'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
         'cotisationsEnabled', 'strictDuplicateCheck', 'updatedBy', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
@@ -373,6 +418,7 @@ service cloud.firestore {
       isStringBounded(data.headquarters, 2, 160) &&
       isStringBounded(data.secretaryGeneral, 2, 120) &&
       (!('stampModel' in data) || data.stampModel in ['tampon_1', 'tampon_2', 'tampon_3', 'tampon_4', 'tampon_5']) &&
+      (!('stampConfig' in data) || isValidStampConfig(data.stampConfig)) &&
       isStringBounded(data.matriculePrefix, 2, 20) &&
       data.cardValidityYears is number &&
       data.cardValidityYears >= 1 &&
@@ -563,8 +609,9 @@ service cloud.firestore {
             incoming().cardStatus == 'non_emise' &&
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'phone', 'email', 'establishment', 'functionTitle', 'photoUrl',
-              'memberSignatureUrl', 'cardTemplate', 'cardRequested', 'authorizedUids', 'updatedAt'
+              'phone', 'email', 'establishment', 'functionTitle', 'teachingStartDate',
+              'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'cardRequested',
+              'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
@@ -574,9 +621,9 @@ service cloud.firestore {
             incoming().cardStatus == 'non_emise' &&
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'phone', 'email', 'establishment', 'functionTitle', 'photoUrl',
-              'memberSignatureUrl', 'cardTemplate', 'cardRequested', 'rejectionReason',
-              'authorizedUids', 'updatedAt'
+              'phone', 'email', 'establishment', 'functionTitle', 'teachingStartDate',
+              'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'cardRequested',
+              'rejectionReason', 'authorizedUids', 'updatedAt'
             ])
           ) ||
           (
@@ -908,7 +955,7 @@ service cloud.firestore {
         isSecretaryGeneral() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'unionName', 'acronym', 'headquarters', 'secretaryGeneral',
-          'stampModel', 'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
+          'stampModel', 'stampConfig', 'matriculePrefix', 'cardValidityYears', 'annualDuesFcfa',
           'cotisationsEnabled', 'strictDuplicateCheck', 'updatedBy', 'updatedAt'
         ]);
 

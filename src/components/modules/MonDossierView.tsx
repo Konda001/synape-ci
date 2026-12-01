@@ -25,6 +25,7 @@ import {
   CardRequestStatus,
   CardRequestType,
   CardTemplateId,
+  extractIsoDateFromFirestore,
   MemberDossier,
   PlatformSettings,
   UserAccount,
@@ -73,6 +74,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
   const [draftPhone, setDraftPhone] = useState<string>('');
   const [draftEstablishment, setDraftEstablishment] = useState<string>('');
   const [draftFunctionTitle, setDraftFunctionTitle] = useState<string>('');
+  const [draftTeachingStartDate, setDraftTeachingStartDate] = useState<string>('');
 
   const [requestModalMemberId, setRequestModalMemberId] = useState<string | null>(null);
   const [requestType, setRequestType] = useState<CardRequestType>('premiere_carte');
@@ -90,6 +92,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
     setDraftPhone(member.phone);
     setDraftEstablishment(member.establishment);
     setDraftFunctionTitle(member.functionTitle);
+    setDraftTeachingStartDate(member.teachingStartDate || '');
   };
 
   const openCardRequestForm = (member: MemberDossier) => {
@@ -134,6 +137,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
           phone: (draftPhone.trim() || member.phone).slice(0, 30),
           establishment: (draftEstablishment.trim() || member.establishment).slice(0, 140),
           functionTitle: (draftFunctionTitle.trim() || member.functionTitle).slice(0, 80),
+          teachingStartDate: (draftTeachingStartDate.trim() || member.teachingStartDate || '').slice(0, 20),
           photoUrl: safePhoto,
           memberSignatureUrl: safeSignature,
           status: 'en_attente',
@@ -147,6 +151,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
           phone: (draftPhone.trim() || member.phone).slice(0, 30),
           establishment: (draftEstablishment.trim() || member.establishment).slice(0, 140),
           functionTitle: (draftFunctionTitle.trim() || member.functionTitle).slice(0, 80),
+          teachingStartDate: (draftTeachingStartDate.trim() || member.teachingStartDate || '').slice(0, 20),
           photoUrl: safePhoto,
           memberSignatureUrl: safeSignature,
           authorizedUids,
@@ -478,6 +483,12 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                         <span className="text-slate-500 block">Section</span>
                         <span className="font-medium text-slate-900">{member.section}</span>
                       </div>
+                      <div>
+                        <span className="text-slate-500 block">Début d&apos;enseignement</span>
+                        <span className="font-mono-tabular font-medium text-slate-900">
+                          {member.teachingStartDate || 'Non renseignée'}
+                        </span>
+                      </div>
                     </div>
 
                     {member.rejectionReason && member.status === 'rejete' && (
@@ -600,8 +611,12 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                         qrToken: member.qrToken,
                         memberStatus: member.status,
                         cardStatus: member.cardStatus,
+                        issuedAt: extractIsoDateFromFirestore(
+                          member.validatedAt || member.createdAt,
+                        ),
                         secretaryGeneral: settings?.secretaryGeneral,
                         stampModel: settings?.stampModel,
+                        stampConfig: settings?.stampConfig,
                         headquarters: settings?.headquarters,
                       }}
                     />
@@ -624,7 +639,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                     </div>
 
                     {(member.status === 'en_attente' || member.status === 'rejete') && (
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div>
                           <label className="block text-xs font-semibold text-slate-700 mb-1">
                             Téléphone mobile
@@ -653,6 +668,18 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                             value={draftFunctionTitle}
                             onChange={(e) => setDraftFunctionTitle(e.target.value)}
                             className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Début d&apos;enseignement
+                          </label>
+                          <input
+                            type="date"
+                            max={new Date().toISOString().slice(0, 10)}
+                            value={draftTeachingStartDate}
+                            onChange={(e) => setDraftTeachingStartDate(e.target.value)}
+                            className="w-full px-3 py-2 text-xs font-mono-tabular border border-slate-200 rounded-lg"
                           />
                         </div>
                       </div>

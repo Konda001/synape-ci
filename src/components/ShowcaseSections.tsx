@@ -86,6 +86,7 @@ interface AdhesionDraft {
   section: string;
   establishment: string;
   functionTitle: string;
+  teachingStartDate?: string;
   staffCategory: StaffCategory;
   photoChoice: string;
   memberSignatureUrl?: string;
@@ -193,6 +194,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
       ...base,
       secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
       stampModel: resolveStampModel(settings?.stampModel),
+      stampConfig: settings?.stampConfig,
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
     };
   }, [selectedDemoIdx, settings]);
@@ -898,6 +900,9 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     initialDraft?.staffCategory || 'Enseignant du secondaire',
   );
   const [functionTitle, setFunctionTitle] = useState(initialDraft?.functionTitle || '');
+  const [teachingStartDate, setTeachingStartDate] = useState(
+    initialDraft?.teachingStartDate || '',
+  );
   const [photoChoice, setPhotoChoice] = useState(
     initialDraft?.photoChoice || EDUCATOR_PORTRAITS.maleSenior,
   );
@@ -937,6 +942,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         section,
         establishment,
         functionTitle,
+        teachingStartDate,
         staffCategory,
         photoChoice,
         memberSignatureUrl,
@@ -961,6 +967,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     section,
     establishment,
     functionTitle,
+    teachingStartDate,
     staffCategory,
     photoChoice,
     memberSignatureUrl,
@@ -1005,6 +1012,14 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       setFeedback({
         type: 'err',
         text: 'Veuillez saisir un numéro CNI valide et un numéro de téléphone joignable.',
+      });
+      return;
+    }
+
+    if (!teachingStartDate.trim()) {
+      setFeedback({
+        type: 'err',
+        text: "Veuillez indiquer votre date de début d'enseignement.",
       });
       return;
     }
@@ -1074,6 +1089,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         section: section.slice(0, 80),
         establishment: establishment.trim().slice(0, 140),
         functionTitle: functionTitle.trim().slice(0, 80),
+        teachingStartDate: teachingStartDate.slice(0, 20),
         staffCategory,
         status: 'en_attente',
         cardStatus: 'non_emise',
@@ -1191,6 +1207,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       cardStatus: 'non_emise' as const,
       secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
       stampModel: resolveStampModel(settings?.stampModel),
+      stampConfig: settings?.stampConfig,
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
     }),
     [
@@ -1496,6 +1513,20 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
                 onChange={(e) => setFunctionTitle(e.target.value)}
                 placeholder="Ex: Professeur de Français / Instituteur CE2"
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Date de début d&apos;enseignement *
+              </label>
+              <input
+                required
+                type="date"
+                max={new Date().toISOString().slice(0, 10)}
+                value={teachingStartDate}
+                onChange={(e) => setTeachingStartDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
               />
             </div>
           </div>

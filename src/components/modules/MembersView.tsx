@@ -10,7 +10,13 @@ import {
   scopeMembersForUser,
 } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
-import { MemberDossier, MemberStatus, PlatformSettings, UserAccount } from '../../types/synapeci';
+import {
+  extractIsoDateFromFirestore,
+  MemberDossier,
+  MemberStatus,
+  PlatformSettings,
+  UserAccount,
+} from '../../types/synapeci';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
 import { MemberCard3D } from '../three/MemberCard3D';
 
@@ -123,6 +129,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
       'Section',
       'Établissement',
       'Fonction',
+      "Début d'enseignement",
       'Statut',
       'Carte',
     ];
@@ -136,6 +143,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
       m.section,
       m.establishment,
       m.functionTitle,
+      m.teachingStartDate || '',
       m.status,
       m.cardStatus,
     ]);
@@ -356,6 +364,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     <div className="text-xs text-slate-500">Fonction</div>
                     <div className="text-slate-900">{selectedMember.functionTitle}</div>
                   </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Date de début d&apos;enseignement</div>
+                    <div className="font-mono-tabular text-slate-900">
+                      {selectedMember.teachingStartDate || 'Non renseignée'}
+                    </div>
+                  </div>
                   <div className="col-span-2">
                     <div className="text-xs text-slate-500">Établissement &amp; Affectation</div>
                     <div className="font-medium text-slate-900">
@@ -426,8 +440,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     qrToken: selectedMember.qrToken,
                     memberStatus: selectedMember.status,
                     cardStatus: selectedMember.cardStatus,
+                    issuedAt: extractIsoDateFromFirestore(
+                      selectedMember.validatedAt || selectedMember.createdAt,
+                    ),
                     secretaryGeneral: settings?.secretaryGeneral,
                     stampModel: settings?.stampModel,
+                    stampConfig: settings?.stampConfig,
                     headquarters: settings?.headquarters,
                   }}
                 />

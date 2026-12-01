@@ -3,7 +3,11 @@ import { resolveAssetUrl } from './assetUrl';
 import { OFFICIAL_LOGO_URL } from '../components/ui/SynapeciCrest';
 import { CardPreviewData, CardTemplateId } from '../components/three/MemberCard3D';
 import { drawOfficialStampCanvas, drawSgSignatureCanvas } from './cardCanvasStamp';
-import { resolveSecretaryGeneralName, resolveStampModel } from '../types/synapeci';
+import {
+  resolveCardSignatureDate,
+  resolveSecretaryGeneralName,
+  resolveStampModel,
+} from '../types/synapeci';
 
 const CARD_W = 1011; // 85.6mm at 300 DPI
 const CARD_H = 638; // 53.98mm at 300 DPI
@@ -183,6 +187,7 @@ async function renderFrontCanvas(
 
   const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
   const stampModel = resolveStampModel(data.stampModel);
+  const signatureDateFr = resolveCardSignatureDate(data.signatureDate ?? data.issuedAt);
 
   if (template === 'modele_2') {
     const displayDrena = data.section
@@ -360,10 +365,25 @@ async function renderFrontCanvas(
     const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
     const stampCenterY = isWideStamp ? 444 : 450;
     const stampSize = isWideStamp ? 122 : 114;
-    const sgNameBaselineY = isWideStamp ? 518 : 532;
+    const sgDateBaselineY = isWideStamp ? 514 : 526;
+    const sgNameBaselineY = isWideStamp ? 540 : 552;
 
     drawSgSignatureCanvas(ctx, stampCenterX - 102, 420, 204, 68);
-    drawOfficialStampCanvas(ctx, stampModel, stampCenterX, stampCenterY, stampSize, sgName);
+    drawOfficialStampCanvas(
+      ctx,
+      stampModel,
+      stampCenterX,
+      stampCenterY,
+      stampSize,
+      sgName,
+      data.stampConfig,
+    );
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '600 18px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(`Le ${signatureDateFr}`, stampCenterX, sgDateBaselineY);
+    ctx.textAlign = 'left';
 
     ctx.fillStyle = '#111827';
     drawElasticText(
@@ -585,10 +605,25 @@ async function renderFrontCanvas(
   const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
   const stampCenterY = isWideStamp ? 444 : 450;
   const stampSize = isWideStamp ? 122 : 114;
-  const sgNameBaselineY = isWideStamp ? 518 : 532;
+  const sgDateBaselineY = isWideStamp ? 514 : 526;
+  const sgNameBaselineY = isWideStamp ? 540 : 552;
 
   drawSgSignatureCanvas(ctx, stampCenterX - 102, 420, 204, 68);
-  drawOfficialStampCanvas(ctx, stampModel, stampCenterX, stampCenterY, stampSize, sgName);
+  drawOfficialStampCanvas(
+    ctx,
+    stampModel,
+    stampCenterX,
+    stampCenterY,
+    stampSize,
+    sgName,
+    data.stampConfig,
+  );
+
+  ctx.fillStyle = '#334155';
+  ctx.font = '600 18px "JetBrains Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(`Le ${signatureDateFr}`, stampCenterX, sgDateBaselineY);
+  ctx.textAlign = 'left';
 
   ctx.fillStyle = '#111827';
   drawElasticText(

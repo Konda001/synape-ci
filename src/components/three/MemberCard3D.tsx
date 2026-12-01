@@ -8,8 +8,11 @@ import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   CardStatus,
   MemberStatus,
+  resolveCardSignatureDate,
   resolveSecretaryGeneralName,
+  resolveStampConfig,
   resolveStampModel,
+  StampCustomizationConfig,
   StampModelId,
 } from '../../types/synapeci';
 
@@ -28,9 +31,11 @@ export interface CardPreviewData {
   memberStatus: MemberStatus;
   cardStatus: CardStatus;
   issuedAt?: string;
+  signatureDate?: string;
   expiresAt?: string;
   secretaryGeneral?: string;
   stampModel?: StampModelId;
+  stampConfig?: StampCustomizationConfig;
   headquarters?: string;
 }
 
@@ -78,13 +83,15 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
 }) => {
   const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
   const stampModel = resolveStampModel(data.stampModel);
+  const stampCfg = resolveStampConfig(stampModel, data.stampConfig);
+  const signatureDateFr = resolveCardSignatureDate(data.signatureDate ?? data.issuedAt);
   const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
   const stampBoxClass = isWideStamp
-    ? 'w-[62px] h-[39px] sm:w-[68px] sm:h-[43px]'
-    : 'w-[48px] h-[48px] sm:w-[54px] sm:h-[54px]';
+    ? 'w-[60px] h-[38px] sm:w-[66px] sm:h-[42px]'
+    : 'w-[46px] h-[46px] sm:w-[52px] sm:h-[52px]';
   const sigZoneClass = isWideStamp
-    ? 'h-[31px] sm:h-[34px]'
-    : 'h-[38px] sm:h-[44px]';
+    ? 'h-[29px] sm:h-[33px]'
+    : 'h-[35px] sm:h-[41px]';
 
   if (template === 'modele_2') {
     const displayDrena = data.section
@@ -128,9 +135,9 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
             </span>
           </div>
 
-          {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name */}
-          <div className="absolute right-2.5 top-1.5 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
-            <div className="w-[82px] h-[88px] sm:w-[90px] sm:h-[98px] rounded bg-white p-1 border border-slate-200 shadow-md relative z-10 shrink-0">
+          {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name + Auto Date */}
+          <div className="absolute right-2.5 top-1 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
+            <div className="w-[80px] h-[84px] sm:w-[88px] sm:h-[94px] rounded bg-white p-1 border border-slate-200 shadow-md relative z-10 shrink-0">
               <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
                 {data.photoUrl ? (
                   <img
@@ -156,21 +163,34 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
 
             {/* Signature seule sous le tampon + Tampon chevauchant légèrement la bordure bas de la photo */}
             <div className={`relative w-full ${sigZoneClass} flex items-center justify-center shrink-0`}>
-              <div className="w-[84px] sm:w-[92px] h-[28px] sm:h-[32px] pointer-events-none relative z-10">
+              <div className="w-[84px] sm:w-[92px] h-[27px] sm:h-[31px] pointer-events-none relative z-10">
                 <SgSignatureSvg name={sgName} className="w-full h-full" />
               </div>
-              <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 -rotate-6 opacity-90 z-20">
-                <OfficialStampSvg
-                  model={stampModel}
-                  secretaryName={sgName}
-                  className={stampBoxClass}
-                />
+              <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 z-20">
+                <div
+                  style={{
+                    transform: `rotate(${stampCfg.rotationDeg}deg)`,
+                    opacity: stampCfg.opacity,
+                  }}
+                >
+                  <OfficialStampSvg
+                    model={stampModel}
+                    secretaryName={sgName}
+                    config={stampCfg}
+                    className={stampBoxClass}
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Nom complet du Secrétaire Général National rapproché en bas du tampon */}
-            <div className="w-[94px] sm:w-[100px] mt-[1px] text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center relative z-20">
-              <ElasticCardText align="center" text={sgName} />
+            {/* Date de signature automatique au-dessus du nom du Secrétaire Général National */}
+            <div className="w-[94px] sm:w-[100px] mt-[1px] flex flex-col items-center relative z-20">
+              <div className="text-[7px] sm:text-[7.5px] font-semibold font-mono-tabular text-slate-700 leading-none tracking-tight whitespace-nowrap">
+                Le {signatureDateFr}
+              </div>
+              <div className="mt-[2px] w-full text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center">
+                <ElasticCardText align="center" text={sgName} />
+              </div>
             </div>
           </div>
 
@@ -314,9 +334,9 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </span>
         </div>
 
-        {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name */}
-        <div className="absolute right-2.5 top-1.5 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
-          <div className="w-[82px] h-[88px] sm:w-[88px] sm:h-[96px] rounded bg-white p-1 border border-slate-300 shadow-md relative z-10 shrink-0">
+        {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name + Auto Date */}
+        <div className="absolute right-2.5 top-1 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
+          <div className="w-[80px] h-[84px] sm:w-[88px] sm:h-[94px] rounded bg-white p-1 border border-slate-300 shadow-md relative z-10 shrink-0">
             <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
               {data.photoUrl ? (
                 <img
@@ -342,21 +362,34 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
 
           {/* Signature seule sous le tampon + Tampon chevauchant légèrement la bordure bas de la photo */}
           <div className={`relative w-full ${sigZoneClass} flex items-center justify-center shrink-0`}>
-            <div className="w-[84px] sm:w-[92px] h-[28px] sm:h-[32px] pointer-events-none relative z-10">
+            <div className="w-[84px] sm:w-[92px] h-[27px] sm:h-[31px] pointer-events-none relative z-10">
               <SgSignatureSvg name={sgName} className="w-full h-full" />
             </div>
-            <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 -rotate-6 opacity-90 z-20">
-              <OfficialStampSvg
-                model={stampModel}
-                secretaryName={sgName}
-                className={stampBoxClass}
-              />
+            <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 z-20">
+              <div
+                style={{
+                  transform: `rotate(${stampCfg.rotationDeg}deg)`,
+                  opacity: stampCfg.opacity,
+                }}
+              >
+                <OfficialStampSvg
+                  model={stampModel}
+                  secretaryName={sgName}
+                  config={stampCfg}
+                  className={stampBoxClass}
+                />
+              </div>
             </div>
           </div>
 
-          {/* Nom complet du Secrétaire Général National rapproché en bas du tampon */}
-          <div className="w-[94px] sm:w-[100px] mt-[1px] text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center relative z-20">
-            <ElasticCardText align="center" text={sgName} />
+          {/* Date de signature automatique au-dessus du nom du Secrétaire Général National */}
+          <div className="w-[94px] sm:w-[100px] mt-[1px] flex flex-col items-center relative z-20">
+            <div className="text-[7px] sm:text-[7.5px] font-semibold font-mono-tabular text-slate-700 leading-none tracking-tight whitespace-nowrap">
+              Le {signatureDateFr}
+            </div>
+            <div className="mt-[2px] w-full text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center">
+              <ElasticCardText align="center" text={sgName} />
+            </div>
           </div>
         </div>
 

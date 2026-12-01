@@ -147,6 +147,10 @@
           "minLength": 2,
           "maxLength": 80
         },
+        "teachingStartDate": {
+          "type": "string",
+          "maxLength": 20
+        },
         "staffCategory": {
           "type": "string",
           "enum": [
@@ -759,6 +763,35 @@
         "stampModel": {
           "type": "string",
           "enum": ["tampon_1", "tampon_2", "tampon_3", "tampon_4", "tampon_5"]
+        },
+        "stampConfig": {
+          "type": "object",
+          "properties": {
+            "fontFamily": {
+              "type": "string",
+              "enum": ["sans", "serif", "display", "mono", "classic"]
+            },
+            "fontWeight": {
+              "type": "string",
+              "enum": ["700", "800", "900"]
+            },
+            "fontScale": { "type": "number" },
+            "primaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "secondaryColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "showOuterBorder": { "type": "boolean" },
+            "showInnerBorder": { "type": "boolean" },
+            "showTopTitle": { "type": "boolean" },
+            "topTitleText": { "type": "string", "maxLength": 120 },
+            "showBottomTitle": { "type": "boolean" },
+            "bottomTitleText": { "type": "string", "maxLength": 60 },
+            "showCenterTitle": { "type": "boolean" },
+            "centerTitleText": { "type": "string", "maxLength": 32 },
+            "showCenterSubtitle": { "type": "boolean" },
+            "centerSubtitleText": { "type": "string", "maxLength": 60 },
+            "showOrnaments": { "type": "boolean" },
+            "rotationDeg": { "type": "number" },
+            "opacity": { "type": "number" }
+          }
         },
         "matriculePrefix": {
           "type": "string",

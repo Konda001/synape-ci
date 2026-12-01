@@ -4,16 +4,22 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Globe,
   Image as ImageIcon,
   MessageSquare,
+  Palette,
   PenTool,
   RotateCcw,
   Save,
   Send,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
+  Stamp,
+  Type,
   Users,
 } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
@@ -27,18 +33,26 @@ import {
   SMS_TEMPLATES,
 } from '../../data/unionContent';
 import {
+  getDefaultStampConfig,
   MemberDossier,
   PlatformSettings,
+  resolveCardSignatureDate,
   resolveSecretaryGeneralName,
+  resolveStampConfig,
   resolveStampModel,
   SiteShowcaseConfig,
   SmsCampaign,
+  STAMP_FONT_OPTIONS,
+  StampCustomizationConfig,
+  StampFontId,
+  StampFontWeight,
   StampModelId,
   UserAccount,
 } from '../../types/synapeci';
 import {
   OfficialStampSvg,
   SgSignatureSvg,
+  STAMP_COLOR_PRESETS,
   STAMP_MODELS_META,
 } from '../ui/OfficialStampSvg';
 
@@ -51,7 +65,7 @@ interface ParametresViewProps {
   firebaseEmail?: string | null;
 }
 
-type ParamTabId = 'site' | 'national' | 'communication';
+type ParamTabId = 'site' | 'tampons' | 'communication' | 'national';
 
 export const ParametresView: React.FC<ParametresViewProps> = ({
   settings,
@@ -143,6 +157,12 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
   const [stampModel, setStampModel] = useState<StampModelId>(
     resolveStampModel(settings?.stampModel),
   );
+  const [stampConfig, setStampConfig] = useState<StampCustomizationConfig>(() =>
+    resolveStampConfig(settings?.stampModel, settings?.stampConfig),
+  );
+  const [previewFlatAngle, setPreviewFlatAngle] = useState(false);
+  const [savingStamp, setSavingStamp] = useState(false);
+  const [savedStampBanner, setSavedStampBanner] = useState(false);
   const [matriculePrefix, setMatriculePrefix] = useState(
     settings?.matriculePrefix || 'SYN-CI',
   );
@@ -167,7 +187,9 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
     setAcronym(settings.acronym);
     setHeadquarters(settings.headquarters);
     setSecretaryGeneral(resolveSecretaryGeneralName(settings.secretaryGeneral));
-    setStampModel(resolveStampModel(settings.stampModel));
+    const resolvedM = resolveStampModel(settings.stampModel);
+    setStampModel(resolvedM);
+    setStampConfig(resolveStampConfig(resolvedM, settings.stampConfig));
     setMatriculePrefix(settings.matriculePrefix);
     setCardValidityYears(String(settings.cardValidityYears));
     setAnnualDuesFcfa(String(settings.annualDuesFcfa));
@@ -309,16 +331,47 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
     setContactWebsite(DEFAULT_SITE_SHOWCASE_CONFIG.contactWebsite);
   };
 
-  const handleSaveNational = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSelectStampModel = (nextModel: StampModelId) => {
+    const prevDefaults = getDefaultStampConfig(stampModel);
+    const nextDefaults = getDefaultStampConfig(nextModel);
+    setStampModel(nextModel);
+    setStampConfig((prev) => ({
+      ...prev,
+      primaryColor:
+        prev.primaryColor.toLowerCase() === prevDefaults.primaryColor.toLowerCase()
+          ? nextDefaults.primaryColor
+          : prev.primaryColor,
+      secondaryColor:
+        prev.secondaryColor.toLowerCase() === prevDefaults.secondaryColor.toLowerCase()
+          ? nextDefaults.secondaryColor
+          : prev.secondaryColor,
+      centerSubtitleText:
+        prev.centerSubtitleText === prevDefaults.centerSubtitleText
+          ? nextDefaults.centerSubtitleText
+          : prev.centerSubtitleText,
+    }));
+  };
+
+  const handleResetStampDefaults = () => {
+    setStampConfig(getDefaultStampConfig(stampModel));
+  };
+
+  const commitNationalSettings = async (source: 'national' | 'tampons') => {
     if (!currentUser || !hasFullSgAccess) return;
-    setSavingNational(true);
-    setSavedNationalBanner(false);
+    if (source === 'tampons') {
+      setSavingStamp(true);
+      setSavedStampBanner(false);
+    } else {
+      setSavingNational(true);
+      setSavedNationalBanner(false);
+    }
 
     const logId = `log-cfg-${Date.now()}`;
     const safeActorName = (currentUser.displayName || currentUser.email || 'Secrétaire Général')
       .trim()
       .slice(0, 120);
+    const resolvedModel = resolveStampModel(stampModel);
+    const cleanStampCfg = resolveStampConfig(resolvedModel, stampConfig);
 
     try {
       const batch = writeBatch(db);
@@ -328,7 +381,8 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         acronym: acronym.trim().slice(0, 32),
         headquarters: headquarters.trim().slice(0, 160),
         secretaryGeneral: resolveSecretaryGeneralName(secretaryGeneral).slice(0, 120),
-        stampModel: resolveStampModel(stampModel),
+        stampModel: resolvedModel,
+        stampConfig: cleanStampCfg,
         matriculePrefix: matriculePrefix.trim().toUpperCase().slice(0, 20),
         cardValidityYears: Math.max(1, Math.min(10, Number(cardValidityYears) || 3)),
         annualDuesFcfa: Math.max(0, Math.min(1000000, Number(annualDuesFcfa) || 12000)),
@@ -339,13 +393,19 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
       });
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
-        action: 'MISE_A_JOUR_PARAMETRES',
+        action: source === 'tampons' ? 'PERSONNALISATION_TAMPON' : 'MISE_A_JOUR_PARAMETRES',
         targetType: 'parametre',
         targetId: 'national',
-        summary: `Configuration nationale mise à jour (SG: ${resolveSecretaryGeneralName(secretaryGeneral)}, Cachet: ${stampModel}, Cotisations: ${cotisationsEnabled ? 'activées' : 'désactivées'}).`.slice(
-          0,
-          300,
-        ),
+        summary:
+          source === 'tampons'
+            ? `Personnalisation du tampon officiel (${resolvedModel}, police ${cleanStampCfg.fontFamily}, couleurs ${cleanStampCfg.primaryColor}/${cleanStampCfg.secondaryColor}).`.slice(
+                0,
+                300,
+              )
+            : `Configuration nationale mise à jour (SG: ${resolveSecretaryGeneralName(secretaryGeneral)}, Cachet: ${resolvedModel}, Cotisations: ${cotisationsEnabled ? 'activées' : 'désactivées'}).`.slice(
+                0,
+                300,
+              ),
         actorUid: currentUser.uid,
         actorName: safeActorName.length >= 2 ? safeActorName : 'Secrétaire Général',
         actorRole: currentUser.role,
@@ -353,12 +413,30 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      setSavedNationalBanner(true);
+      if (source === 'tampons') {
+        setSavedStampBanner(true);
+      } else {
+        setSavedNationalBanner(true);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, 'settings/national');
     } finally {
-      setSavingNational(false);
+      if (source === 'tampons') {
+        setSavingStamp(false);
+      } else {
+        setSavingNational(false);
+      }
     }
+  };
+
+  const handleSaveNational = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitNationalSettings('national');
+  };
+
+  const handleSaveStampStudio = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await commitNationalSettings('tampons');
   };
 
   const handleSendSmsCampaign = async (e: React.FormEvent) => {
@@ -488,6 +566,19 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         >
           <Globe className="w-3.5 h-3.5 text-[#0E7C3A]" />
           Paramètres du site &amp; Images
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('tampons')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            activeSubTab === 'tampons'
+              ? 'bg-white text-[#111827] shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Stamp className="w-3.5 h-3.5 text-[#0E7C3A]" />
+          Tampons &amp; Cachet SG
         </button>
 
         <button
@@ -856,7 +947,565 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         </form>
       )}
 
-      {/* TAB 2: COMMUNICATION SMS AUX MEMBRES */}
+      {/* TAB 2: STUDIO TAMPONS & CACHET SG */}
+      {activeSubTab === 'tampons' && (
+        <form onSubmit={handleSaveStampStudio} className="space-y-6">
+          {savedStampBanner && (
+            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              Configuration du tampon officiel enregistrée et appliquée à toutes les cartes de membres.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Colonne gauche : Contrôles de personnalisation */}
+            <div className="lg:col-span-7 space-y-5">
+              {/* 1. Modèle de tampon */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#111827] flex items-center gap-2">
+                      <Award className="w-4 h-4 text-[#0E7C3A]" />
+                      1. Forme et modèle du tampon officiel
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Choisissez la structure de base du cachet puis personnalisez sa police, ses couleurs et ses éléments.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                  {STAMP_MODELS_META.map((meta) => {
+                    const isSelected = stampModel === meta.id;
+                    const isWide = meta.id === 'tampon_2' || meta.id === 'tampon_4';
+                    return (
+                      <button
+                        key={meta.id}
+                        type="button"
+                        disabled={!hasFullSgAccess}
+                        onClick={() => handleSelectStampModel(meta.id)}
+                        className={`relative rounded-xl border p-2.5 transition-all flex flex-col items-center gap-2 text-center ${
+                          isSelected
+                            ? 'border-[#0E7C3A] bg-emerald-50/50 ring-2 ring-[#0E7C3A]/20'
+                            : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
+                        } disabled:opacity-75 disabled:cursor-not-allowed`}
+                      >
+                        {isSelected && (
+                          <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center">
+                            <Check className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                        <div className="h-14 w-full flex items-center justify-center">
+                          <OfficialStampSvg
+                            model={meta.id}
+                            secretaryName={secretaryGeneral}
+                            config={isSelected ? stampConfig : undefined}
+                            className={isWide ? 'w-16 h-11' : 'w-13 h-13'}
+                          />
+                        </div>
+                        <span className="text-[11px] font-bold text-slate-800 leading-tight line-clamp-2">
+                          {meta.name.replace(/^Modèle \d · /, '')}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Police & Typographie */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <h2 className="text-sm font-bold text-[#111827] flex items-center gap-2">
+                  <Type className="w-4 h-4 text-[#0E7C3A]" />
+                  2. Police, graisse et taille des écritures
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {STAMP_FONT_OPTIONS.map((font) => {
+                    const active = stampConfig.fontFamily === font.id;
+                    return (
+                      <button
+                        key={font.id}
+                        type="button"
+                        disabled={!hasFullSgAccess}
+                        onClick={() =>
+                          setStampConfig((prev) => ({
+                            ...prev,
+                            fontFamily: font.id as StampFontId,
+                          }))
+                        }
+                        className={`text-left px-3 py-2.5 rounded-lg border transition-all flex items-center justify-between gap-2 ${
+                          active
+                            ? 'border-[#0E7C3A] bg-emerald-50/50 ring-1 ring-[#0E7C3A]/30'
+                            : 'border-slate-200 hover:bg-slate-50'
+                        } disabled:opacity-75`}
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className="text-sm font-bold text-slate-900 truncate"
+                            style={{ fontFamily: font.cssFont }}
+                          >
+                            SYNAPE-CI · Officiel
+                          </div>
+                          <div className="text-[11px] text-slate-500">{font.label}</div>
+                        </div>
+                        {active && <Check className="w-4 h-4 text-[#0E7C3A] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Épaisseur (graisse)
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          ['700', 'Gras'],
+                          ['800', 'Très gras'],
+                          ['900', 'Ultra'],
+                        ] as [StampFontWeight, string][]
+                      ).map(([weightVal, label]) => (
+                        <button
+                          key={weightVal}
+                          type="button"
+                          disabled={!hasFullSgAccess}
+                          onClick={() =>
+                            setStampConfig((prev) => ({ ...prev, fontWeight: weightVal }))
+                          }
+                          className={`py-1.5 px-2 text-xs rounded-lg border transition-colors ${
+                            stampConfig.fontWeight === weightVal
+                              ? 'bg-[#111827] text-white border-[#111827] font-bold'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                      <span>Taille globale des textes</span>
+                      <span className="font-mono-tabular text-[#0E7C3A]">
+                        {Math.round(stampConfig.fontScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.8}
+                      max={1.2}
+                      step={0.02}
+                      disabled={!hasFullSgAccess}
+                      value={stampConfig.fontScale}
+                      onChange={(e) =>
+                        setStampConfig((prev) => ({
+                          ...prev,
+                          fontScale: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[#0E7C3A]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 3. Couleurs, Opacité & Inclinaison */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <h2 className="text-sm font-bold text-[#111827] flex items-center gap-2">
+                  <Palette className="w-4 h-4 text-[#DF5200]" />
+                  3. Couleurs d&apos;encre, opacité &amp; orientation
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Couleur principale */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Couleur principale (anneaux &amp; pourtour)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {STAMP_COLOR_PRESETS.map((preset) => (
+                        <button
+                          key={`p-${preset.hex}`}
+                          type="button"
+                          disabled={!hasFullSgAccess}
+                          title={preset.label}
+                          onClick={() =>
+                            setStampConfig((prev) => ({ ...prev, primaryColor: preset.hex }))
+                          }
+                          className={`w-6 h-6 rounded-full border-2 transition-transform ${
+                            stampConfig.primaryColor.toLowerCase() === preset.hex.toLowerCase()
+                              ? 'border-slate-900 scale-110 ring-2 ring-slate-300'
+                              : 'border-white shadow-xs hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                      ))}
+                      <label className="inline-flex items-center gap-1.5 px-2 py-1 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-700 cursor-pointer bg-slate-50">
+                        <input
+                          type="color"
+                          disabled={!hasFullSgAccess}
+                          value={stampConfig.primaryColor}
+                          onChange={(e) =>
+                            setStampConfig((prev) => ({ ...prev, primaryColor: e.target.value }))
+                          }
+                          className="w-4 h-4 border-0 bg-transparent p-0 cursor-pointer"
+                        />
+                        {stampConfig.primaryColor.toUpperCase()}
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Couleur secondaire */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Couleur secondaire (centre &amp; accents)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {STAMP_COLOR_PRESETS.map((preset) => (
+                        <button
+                          key={`s-${preset.hex}`}
+                          type="button"
+                          disabled={!hasFullSgAccess}
+                          title={preset.label}
+                          onClick={() =>
+                            setStampConfig((prev) => ({ ...prev, secondaryColor: preset.hex }))
+                          }
+                          className={`w-6 h-6 rounded-full border-2 transition-transform ${
+                            stampConfig.secondaryColor.toLowerCase() === preset.hex.toLowerCase()
+                              ? 'border-slate-900 scale-110 ring-2 ring-slate-300'
+                              : 'border-white shadow-xs hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: preset.hex }}
+                        />
+                      ))}
+                      <label className="inline-flex items-center gap-1.5 px-2 py-1 border border-slate-200 rounded-lg text-[11px] font-mono text-slate-700 cursor-pointer bg-slate-50">
+                        <input
+                          type="color"
+                          disabled={!hasFullSgAccess}
+                          value={stampConfig.secondaryColor}
+                          onChange={(e) =>
+                            setStampConfig((prev) => ({ ...prev, secondaryColor: e.target.value }))
+                          }
+                          className="w-4 h-4 border-0 bg-transparent p-0 cursor-pointer"
+                        />
+                        {stampConfig.secondaryColor.toUpperCase()}
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+                  <div>
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                      <span>Opacité de l&apos;encre</span>
+                      <span className="font-mono-tabular text-[#0E7C3A]">
+                        {Math.round(stampConfig.opacity * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={1}
+                      step={0.02}
+                      disabled={!hasFullSgAccess}
+                      value={stampConfig.opacity}
+                      onChange={(e) =>
+                        setStampConfig((prev) => ({ ...prev, opacity: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#0E7C3A]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                      <span>Angle d&apos;inclinaison sur la carte</span>
+                      <span className="font-mono-tabular text-[#DF5200]">
+                        {stampConfig.rotationDeg > 0
+                          ? `+${stampConfig.rotationDeg}°`
+                          : `${stampConfig.rotationDeg}°`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-20}
+                      max={20}
+                      step={1}
+                      disabled={!hasFullSgAccess}
+                      value={stampConfig.rotationDeg}
+                      onChange={(e) =>
+                        setStampConfig((prev) => ({
+                          ...prev,
+                          rotationDeg: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[#DF5200]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. Activation / Désactivation des parties du tampon & Libellés */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <h2 className="text-sm font-bold text-[#111827] flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-[#0E7C3A]" />
+                  4. Activation / Désactivation des parties du tampon &amp; textes
+                </h2>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {[
+                    {
+                      key: 'showOuterBorder' as const,
+                      label: 'Bordure extérieure',
+                      hint: 'Anneau / cadre principal',
+                    },
+                    {
+                      key: 'showInnerBorder' as const,
+                      label: 'Bordure intérieure',
+                      hint: 'Filets pointillés & cadre',
+                    },
+                    {
+                      key: 'showOrnaments' as const,
+                      label: 'Ornements & étoiles',
+                      hint: 'Étoiles ★ et mention Officiel',
+                    },
+                  ].map((item) => {
+                    const enabled = stampConfig[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        disabled={!hasFullSgAccess}
+                        onClick={() =>
+                          setStampConfig((prev) => ({ ...prev, [item.key]: !prev[item.key] }))
+                        }
+                        className={`p-3 rounded-lg border text-left transition-all flex items-start justify-between gap-2 ${
+                          enabled
+                            ? 'border-[#0E7C3A] bg-emerald-50/40'
+                            : 'border-slate-200 bg-slate-50/70 opacity-75'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">{item.label}</div>
+                          <div className="text-[10.5px] text-slate-500">{item.hint}</div>
+                        </div>
+                        {enabled ? (
+                          <Eye className="w-4 h-4 text-[#0E7C3A] shrink-0 mt-0.5" />
+                        ) : (
+                          <EyeOff className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Éléments textuels activables + modifiables */}
+                <div className="space-y-3 pt-2 border-t border-slate-100">
+                  {[
+                    {
+                      toggleKey: 'showTopTitle' as const,
+                      textKey: 'topTitleText' as const,
+                      label: 'Texte supérieur (arc haut / en-tête)',
+                      maxLen: 120,
+                      placeholder:
+                        "Syndicat National des Acteurs du Privé de l'Education en Côte d'Ivoire",
+                    },
+                    {
+                      toggleKey: 'showCenterTitle' as const,
+                      textKey: 'centerTitleText' as const,
+                      label: 'Titre central du tampon',
+                      maxLen: 32,
+                      placeholder: 'SYNAPE-CI',
+                    },
+                    {
+                      toggleKey: 'showCenterSubtitle' as const,
+                      textKey: 'centerSubtitleText' as const,
+                      label: 'Sous-titre central',
+                      maxLen: 60,
+                      placeholder: 'SG NATIONAL',
+                    },
+                    {
+                      toggleKey: 'showBottomTitle' as const,
+                      textKey: 'bottomTitleText' as const,
+                      label: 'Texte inférieur (arc bas / pied)',
+                      maxLen: 60,
+                      placeholder: 'SECRÉTAIRE GÉNÉRAL',
+                    },
+                  ].map((field) => {
+                    const isActive = stampConfig[field.toggleKey];
+                    return (
+                      <div
+                        key={field.toggleKey}
+                        className={`p-3 rounded-lg border transition-colors ${
+                          isActive ? 'border-slate-200 bg-white' : 'border-slate-200 bg-slate-50/80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3 mb-2">
+                          <label className="text-xs font-bold text-slate-800">{field.label}</label>
+                          <button
+                            type="button"
+                            disabled={!hasFullSgAccess}
+                            onClick={() =>
+                              setStampConfig((prev) => ({
+                                ...prev,
+                                [field.toggleKey]: !prev[field.toggleKey],
+                              }))
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                              isActive
+                                ? 'bg-emerald-50 border-emerald-200 text-[#0E7C3A]'
+                                : 'bg-white border-slate-200 text-slate-500'
+                            }`}
+                          >
+                            {isActive ? (
+                              <>
+                                <Eye className="w-3 h-3" /> Activé
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="w-3 h-3" /> Désactivé
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          maxLength={field.maxLen}
+                          disabled={!hasFullSgAccess || !isActive}
+                          value={stampConfig[field.textKey]}
+                          placeholder={field.placeholder}
+                          onChange={(e) =>
+                            setStampConfig((prev) => ({
+                              ...prev,
+                              [field.textKey]: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg disabled:bg-slate-100 disabled:text-slate-400"
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Colonne droite : Aperçu Studio en temps réel */}
+            <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-5">
+              <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#111827]">
+                      Aperçu Studio en direct
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Rendu vectoriel identique à l&apos;impression CR80 300 DPI
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewFlatAngle((v) => !v)}
+                    className="px-2.5 py-1 text-[11px] font-semibold border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50"
+                  >
+                    {previewFlatAngle ? 'Angle carte' : 'Vue droite (0°)'}
+                  </button>
+                </div>
+
+                {/* Zoomed standalone stamp */}
+                <div className="h-52 rounded-xl border border-slate-200 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:14px_14px] bg-slate-50 flex items-center justify-center p-4 overflow-hidden">
+                  <div
+                    className="transition-transform duration-150"
+                    style={{
+                      transform: `rotate(${previewFlatAngle ? 0 : stampConfig.rotationDeg}deg)`,
+                      opacity: stampConfig.opacity,
+                    }}
+                  >
+                    <OfficialStampSvg
+                      model={stampModel}
+                      secretaryName={secretaryGeneral}
+                      config={stampConfig}
+                      className={
+                        stampModel === 'tampon_2' || stampModel === 'tampon_4'
+                          ? 'w-56 h-36'
+                          : 'w-44 h-44'
+                      }
+                    />
+                  </div>
+                </div>
+
+                {/* Simulated card corner placement */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+                  <div className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
+                    Rendu sur la carte (sous la photo du membre)
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-lg p-3 flex items-center justify-center">
+                    <div className="w-[116px] flex flex-col items-center">
+                      <div className="w-[96px] h-[52px] rounded-t bg-slate-100 border border-slate-300 flex items-center justify-center text-[10px] font-medium text-slate-500 relative z-10">
+                        Bord bas photo
+                      </div>
+                      <div className="relative w-full h-[46px] flex items-center justify-center">
+                        <div className="w-[94px] h-[34px] relative z-10">
+                          <SgSignatureSvg name={secretaryGeneral} className="w-full h-full" />
+                        </div>
+                        <div className="absolute -top-[12px] left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+                          <div
+                            style={{
+                              transform: `rotate(${stampConfig.rotationDeg}deg)`,
+                              opacity: stampConfig.opacity,
+                            }}
+                          >
+                            <OfficialStampSvg
+                              model={stampModel}
+                              secretaryName={secretaryGeneral}
+                              config={stampConfig}
+                              className={
+                                stampModel === 'tampon_2' || stampModel === 'tampon_4'
+                                  ? 'w-[74px] h-[48px]'
+                                  : 'w-[58px] h-[58px]'
+                              }
+                            />
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-[9px] font-semibold font-mono-tabular text-slate-600 leading-none mt-0.5 text-center">
+                        Le {resolveCardSignatureDate()}
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#111827] leading-none mt-1 text-center">
+                        {resolveSecretaryGeneralName(secretaryGeneral)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {hasFullSgAccess && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={handleResetStampDefaults}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Réinitialiser ce modèle
+                    </button>
+
+                    <button
+                      type="submit"
+                      disabled={savingStamp}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {savingStamp ? 'Enregistrement...' : 'Enregistrer le tampon'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* TAB 3: COMMUNICATION SMS AUX MEMBRES */}
       {activeSubTab === 'communication' && (
         <div className="space-y-6">
           {smsFeedback && (
@@ -1205,30 +1854,47 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
               </div>
 
               {/* Aperçu combiné Signature + Tampon actif */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex items-center gap-4 shrink-0">
-                <div>
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                    <PenTool className="w-3 h-3 text-[#0F2952]" />
-                    Signature SG active
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('tampons')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                >
+                  <Stamp className="w-3.5 h-3.5" />
+                  Personnaliser police, couleurs &amp; éléments
+                </button>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 flex items-center gap-4 shrink-0">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                      <PenTool className="w-3 h-3 text-[#0F2952]" />
+                      Signature SG active
+                    </div>
+                    <div className="w-28 h-10 -mb-1">
+                      <SgSignatureSvg name={secretaryGeneral} className="w-full h-full" />
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-800 border-t border-slate-300 pt-0.5">
+                      {resolveSecretaryGeneralName(secretaryGeneral)}
+                    </div>
                   </div>
-                  <div className="w-28 h-10 -mb-1">
-                    <SgSignatureSvg name={secretaryGeneral} className="w-full h-full" />
+                  <div className="h-14 w-px bg-slate-200" />
+                  <div
+                    className="flex flex-col items-center"
+                    style={{
+                      transform: `rotate(${stampConfig.rotationDeg}deg)`,
+                      opacity: stampConfig.opacity,
+                    }}
+                  >
+                    <OfficialStampSvg
+                      model={stampModel}
+                      secretaryName={secretaryGeneral}
+                      config={stampConfig}
+                      className={
+                        stampModel === 'tampon_2' || stampModel === 'tampon_4'
+                          ? 'w-20 h-14'
+                          : 'w-14 h-14'
+                      }
+                    />
                   </div>
-                  <div className="text-[11px] font-bold text-slate-800 border-t border-slate-300 pt-0.5">
-                    {resolveSecretaryGeneralName(secretaryGeneral)}
-                  </div>
-                </div>
-                <div className="h-14 w-px bg-slate-200" />
-                <div className="flex flex-col items-center">
-                  <OfficialStampSvg
-                    model={stampModel}
-                    secretaryName={secretaryGeneral}
-                    className={
-                      stampModel === 'tampon_2' || stampModel === 'tampon_4'
-                        ? 'w-20 h-14'
-                        : 'w-14 h-14'
-                    }
-                  />
                 </div>
               </div>
             </div>
@@ -1242,7 +1908,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
                     key={meta.id}
                     type="button"
                     disabled={!hasFullSgAccess}
-                    onClick={() => setStampModel(meta.id)}
+                    onClick={() => handleSelectStampModel(meta.id)}
                     className={`group relative text-left rounded-xl border p-3.5 transition-all flex flex-col justify-between gap-2.5 ${
                       isSelected
                         ? 'border-[#0E7C3A] bg-emerald-50/40 ring-2 ring-[#0E7C3A]/20 shadow-xs'
@@ -1259,6 +1925,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
                       <OfficialStampSvg
                         model={meta.id}
                         secretaryName={secretaryGeneral}
+                        config={isSelected ? stampConfig : undefined}
                         className={
                           isWide
                             ? 'w-[104px] h-[68px] -rotate-3 transition-transform group-hover:scale-105'
