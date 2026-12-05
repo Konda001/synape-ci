@@ -104,8 +104,8 @@ export const IVORY_COAST_REGIONS: RegionGeoNode[] = [
 
 export const PUBLIC_DEMO_VERIFICATION_CARDS = [
   {
-    qrToken: 'QR-SYN-CI-2026-000101',
-    matricule: 'SYN-CI-2026-000101',
+    qrToken: 'QR-SYN-CI-260115-00101-2014',
+    matricule: 'SYN-CI-260115-00101-2014',
     fullName: 'KOUASSI Konan Emmanuel',
     region: 'District Autonome d\'Abidjan',
     section: 'Section Abidjan-Cocody',
@@ -118,8 +118,8 @@ export const PUBLIC_DEMO_VERIFICATION_CARDS = [
     expiresAt: '2029-01-15',
   },
   {
-    qrToken: 'QR-SYN-CI-2026-000102',
-    matricule: 'SYN-CI-2026-000102',
+    qrToken: 'QR-SYN-CI-260204-00102-2011',
+    matricule: 'SYN-CI-260204-00102-2011',
     fullName: 'TRAORÉ Aminata épse Diabaté',
     region: 'Gbêkê',
     section: 'Section Bouaké-Nord',
@@ -132,8 +132,8 @@ export const PUBLIC_DEMO_VERIFICATION_CARDS = [
     expiresAt: '2029-02-04',
   },
   {
-    qrToken: 'QR-SYN-CI-2026-000103',
-    matricule: 'SYN-CI-2026-000103',
+    qrToken: 'QR-SYN-CI-251112-00103-2018',
+    matricule: 'SYN-CI-251112-00103-2018',
     fullName: 'GNAGNE Akpa Jean-Marc',
     region: 'San-Pédro',
     section: 'Section San-Pédro Littoral',

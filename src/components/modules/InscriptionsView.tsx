@@ -16,8 +16,10 @@ import {
 } from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
+  buildMemberMatricule,
   CardRequest,
   CardTemplateId,
+  computeTeachingSeniorityLabel,
   MemberDossier,
   PlatformSettings,
   StaffCategory,
@@ -263,9 +265,12 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     if (!currentUser) return;
     setProcessingId(member.id);
     const prefix = settings?.matriculePrefix || 'SYN-CI';
-    const year = new Date().getFullYear();
-    const seq = String(Math.floor(100000 + Math.random() * 899999));
-    const matricule = `${prefix}-${year}-${seq}`;
+    const matricule = buildMemberMatricule(
+      prefix,
+      member.teachingStartDate,
+      members.map((m) => m.matricule),
+      member.createdAt || new Date(),
+    );
     const qrToken = `QR-${matricule}`;
 
     const today = new Date();
@@ -477,7 +482,9 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                     </div>
                     <div className="text-xs text-slate-500 font-mono-tabular">
                       CNI : {m.cniNumber} · Tél : {m.phone} · {m.region} / {m.section}
-                      {m.teachingStartDate ? ` · Début ens. : ${m.teachingStartDate}` : ''}
+                      {m.teachingStartDate
+                        ? ` · Début ens. : ${m.teachingStartDate} (${computeTeachingSeniorityLabel(m.teachingStartDate)})`
+                        : ''}
                     </div>
                   </div>
                 </div>

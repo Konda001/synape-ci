@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Eye, Search, ShieldAlert, UserCheck, UserX, X } from 'lucide-react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { Download, Eye, RefreshCw, Search, ShieldAlert, UserCheck, UserX, X } from 'lucide-react';
+import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import { sanitizeOptionalSignatureUrlForFirestore } from '../../lib/memberFirebaseHelpers';
 import {
   canChangeMemberStatus,
   canExportData,
@@ -11,7 +12,11 @@ import {
 } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
+  computeTeachingSeniorityLabel,
+  convertMatriculeWithTeachingYear,
   extractIsoDateFromFirestore,
+  extractTeachingStartYear,
+  matriculeMatchesTeachingYear,
   MemberDossier,
   MemberStatus,
   PlatformSettings,
@@ -109,6 +114,81 @@ export const MembersView: React.FC<MembersViewProps> = ({
       setSelectedMember((prev) =>
         prev && prev.id === member.id
           ? { ...prev, status: nextStatus, cardStatus: nextCardStatus }
+          : prev,
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSyncMatriculeWithTeachingYear = async (member: MemberDossier) => {
+    if (!currentUser || !member.matricule) return;
+    setBusyId(member.id);
+    const prefix = settings?.matriculePrefix || 'SYN-CI';
+    const nextMatricule = convertMatriculeWithTeachingYear(
+      member.matricule,
+      prefix,
+      member.teachingStartDate,
+      members.map((m) => m.matricule),
+      member.createdAt || member.validatedAt || new Date(),
+    );
+    const nextQrToken = `QR-${nextMatricule}`;
+    const issuedIso =
+      extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
+      new Date().toISOString().slice(0, 10);
+    const expiryDate = new Date(issuedIso);
+    expiryDate.setFullYear(expiryDate.getFullYear() + (settings?.cardValidityYears || 3));
+
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'members', member.id), {
+        matricule: nextMatricule,
+        qrToken: nextQrToken,
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'card_verifications', nextQrToken), {
+        qrToken: nextQrToken,
+        matricule: nextMatricule,
+        fullName: `${member.lastName} ${member.firstName}`,
+        region: member.region,
+        section: member.section,
+        establishment: member.establishment,
+        functionTitle: member.functionTitle,
+        photoUrl: member.photoUrl,
+        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+        memberStatus: member.status,
+        cardStatus: member.cardStatus,
+        cardTemplate: member.cardTemplate || 'modele_2',
+        ownerUid: member.createdBy,
+        issuedAt: issuedIso,
+        expiresAt: expiryDate.toISOString().slice(0, 10),
+        updatedAt: serverTimestamp(),
+      });
+
+      const logId = `log-mat-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: 'ACTUALISATION_MATRICULE_ANCIENNETE',
+        targetType: 'membre',
+        targetId: member.id,
+        summary: `Actualisation du matricule ${member.matricule} -> ${nextMatricule} (ancienneté ${extractTeachingStartYear(member.teachingStartDate)}).`.slice(
+          0,
+          300,
+        ),
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: member.region,
+        createdAt: serverTimestamp(),
+      });
+
+      await batch.commit();
+      setSelectedMember((prev) =>
+        prev && prev.id === member.id
+          ? { ...prev, matricule: nextMatricule, qrToken: nextQrToken }
           : prev,
       );
     } catch (error) {
@@ -365,10 +445,15 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     <div className="text-slate-900">{selectedMember.functionTitle}</div>
                   </div>
                   <div>
-                    <div className="text-xs text-slate-500">Date de début d&apos;enseignement</div>
+                    <div className="text-xs text-slate-500">Début d&apos;enseignement &amp; ancienneté</div>
                     <div className="font-mono-tabular text-slate-900">
                       {selectedMember.teachingStartDate || 'Non renseignée'}
                     </div>
+                    {selectedMember.teachingStartDate && (
+                      <div className="text-[11px] font-semibold text-[#0E7C3A]">
+                        {computeTeachingSeniorityLabel(selectedMember.teachingStartDate)}
+                      </div>
+                    )}
                   </div>
                   <div className="col-span-2">
                     <div className="text-xs text-slate-500">Établissement &amp; Affectation</div>
@@ -385,6 +470,23 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       Actions administratives &amp; disciplinaires (traçabilité active)
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      {selectedMember.status === 'actif' &&
+                        selectedMember.matricule &&
+                        !matriculeMatchesTeachingYear(
+                          selectedMember.matricule,
+                          selectedMember.teachingStartDate,
+                        ) && (
+                          <button
+                            type="button"
+                            disabled={busyId === selectedMember.id}
+                            onClick={() => handleSyncMatriculeWithTeachingYear(selectedMember)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Mettre le N° au format officiel (
+                            {extractTeachingStartYear(selectedMember.teachingStartDate)})
+                          </button>
+                        )}
                       {selectedMember.status !== 'actif' &&
                         (selectedMember.status !== 'radie' || allowRadiate) && (
                           <button

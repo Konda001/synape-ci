@@ -48,6 +48,8 @@ import {
 } from '../data/unionContent';
 import {
   CardTemplateId,
+  extractTeachingStartYear,
+  formatRegistrationDateCode,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -1192,9 +1194,17 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     await commitDossierToFirestore(currentUser);
   };
 
-  const liveCardPreview = useMemo(
-    () => ({
-      matricule: submittedDossierId ? 'EN ATTENTE DE VALIDATION' : 'SYN-CI-2026-APERCU',
+  const liveCardPreview = useMemo(() => {
+    const prefix = (settings?.matriculePrefix || 'SYN-CI').trim().toUpperCase() || 'SYN-CI';
+    const currentYear = new Date().getFullYear();
+    const regDateCode = formatRegistrationDateCode(new Date());
+    const teachingYearSuffix = teachingStartDate.trim()
+      ? extractTeachingStartYear(teachingStartDate, currentYear)
+      : 'AAAA';
+    return {
+      matricule: submittedDossierId
+        ? 'EN ATTENTE DE VALIDATION'
+        : `${prefix}-${regDateCode}-00001-${teachingYearSuffix}`,
       fullName: `${(lastName || 'KOUASSI').toUpperCase()} ${firstName || 'Jean-Paul'}`,
       region,
       section,
@@ -1209,21 +1219,21 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       stampModel: resolveStampModel(settings?.stampModel),
       stampConfig: settings?.stampConfig,
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
-    }),
-    [
-      submittedDossierId,
-      lastName,
-      firstName,
-      region,
-      section,
-      establishment,
-      functionTitle,
-      staffCategory,
-      photoChoice,
-      memberSignatureUrl,
-      settings,
-    ],
-  );
+    };
+  }, [
+    submittedDossierId,
+    lastName,
+    firstName,
+    region,
+    section,
+    establishment,
+    functionTitle,
+    staffCategory,
+    teachingStartDate,
+    photoChoice,
+    memberSignatureUrl,
+    settings,
+  ]);
 
   return (
     <div className="space-y-8 pt-2">
@@ -1620,7 +1630,12 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             </h2>
             <p className="text-xs text-slate-500">
               Comparez les deux modèles officiels (Modèle 1 Institutionnel et Modèle 2 Vert &amp;
-              Orange). Le matricule permanent est généré après validation.
+              Orange). Votre N° suit la structure{' '}
+              <span className="font-mono-tabular font-semibold text-slate-700">
+                SYN-CI-AAMMJJ-XXXXX-AAAA
+              </span>{' '}
+              (indicatif, date d&apos;inscription, rang séquentiel d&apos;inscrit et année de début
+              d&apos;enseignement).
             </p>
           </div>
 

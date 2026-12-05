@@ -25,6 +25,7 @@ import {
   CardRequestStatus,
   CardRequestType,
   CardTemplateId,
+  computeTeachingSeniorityLabel,
   extractIsoDateFromFirestore,
   MemberDossier,
   PlatformSettings,
@@ -484,10 +485,15 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                         <span className="font-medium text-slate-900">{member.section}</span>
                       </div>
                       <div>
-                        <span className="text-slate-500 block">Début d&apos;enseignement</span>
+                        <span className="text-slate-500 block">Début d&apos;enseignement &amp; ancienneté</span>
                         <span className="font-mono-tabular font-medium text-slate-900">
                           {member.teachingStartDate || 'Non renseignée'}
                         </span>
+                        {member.teachingStartDate && (
+                          <span className="block text-[11px] font-semibold text-[#0E7C3A]">
+                            {computeTeachingSeniorityLabel(member.teachingStartDate)}
+                          </span>
+                        )}
                       </div>
                     </div>
 

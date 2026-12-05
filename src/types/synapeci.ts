@@ -431,6 +431,165 @@ export function resolveCardSignatureDate(raw?: unknown): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
+/**
+ * Encodes a registration date as 6 digits YYMMDD (e.g. 2026-12-05 -> '261205').
+ */
+export function formatRegistrationDateCode(rawDate?: unknown): string {
+  const d = toJsDate(rawDate) || new Date();
+  const yy = String(d.getFullYear()).slice(-2);
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yy}${mm}${dd}`;
+}
+
+/**
+ * Extracts the 4-digit year from teachingStartDate (e.g. '2015-09-15' -> '2015').
+ */
+export function extractTeachingStartYear(
+  teachingStartDate?: string | null,
+  fallbackYear?: number,
+): string {
+  const trimmed = (teachingStartDate || '').trim();
+  if (trimmed) {
+    const match = /\b(19\d{2}|20\d{2})\b/.exec(trimmed);
+    if (match) {
+      return match[1];
+    }
+  }
+  return String(fallbackYear ?? new Date().getFullYear());
+}
+
+/**
+ * Computes a human-readable seniority label from teachingStartDate.
+ */
+export function computeTeachingSeniorityLabel(teachingStartDate?: string | null): string {
+  const trimmed = (teachingStartDate || '').trim();
+  if (!trimmed) return '';
+  const match = /\b(19\d{2}|20\d{2})\b/.exec(trimmed);
+  if (!match) return '';
+  const startYear = Number(match[1]);
+  const currentYear = new Date().getFullYear();
+  const diff = Math.max(0, currentYear - startYear);
+  if (diff === 0) return `Moins d'1 an (début ${startYear})`;
+  if (diff === 1) return `1 an d'ancienneté (depuis ${startYear})`;
+  return `${diff} ans d'ancienneté (depuis ${startYear})`;
+}
+
+/**
+ * Extracts the 5-digit sequential registration number from any SYNAPE-CI matricule format:
+ *   - SYN-CI-261205-00101-2014 -> 101
+ *   - SYN-CI-2026-00101-2014   -> 101
+ *   - SYN-CI-2026-000101       -> 101
+ */
+export function extractMatriculeSequenceNumber(matricule?: string | null): number | null {
+  const clean = (matricule || '').trim().toUpperCase();
+  if (!clean) return null;
+  const fullMatch = /-(?:\d{6}|\d{4})-(\d{5})-\d{4}$/.exec(clean);
+  if (fullMatch) {
+    const n = Number(fullMatch[1]);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  const legacyMatch = /-(\d{5,6})$/.exec(clean);
+  if (legacyMatch) {
+    const n = Number(legacyMatch[1].slice(-5));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  return null;
+}
+
+/**
+ * Returns the next sequential 5-digit registration counter based on existing matricules.
+ */
+export function computeNextSequentialMemberNumber(existingMatricules: Iterable<string> = []): number {
+  let maxSeq = 0;
+  for (const m of existingMatricules) {
+    const parsed = extractMatriculeSequenceNumber(m);
+    if (parsed !== null && parsed > maxSeq && parsed < 99999) {
+      maxSeq = parsed;
+    }
+  }
+  return maxSeq + 1;
+}
+
+/**
+ * Builds an official SYNAPE-CI matricule with 4 structured blocks:
+ *   <PREFIX>-<YYMMDD>-<SEQ5>-<TEACHING_YEAR4>
+ *   e.g. SYN-CI-261205-00101-2014
+ */
+export function buildMemberMatricule(
+  prefix: string,
+  teachingStartDate?: string | null,
+  existingMatricules: Iterable<string> = [],
+  registrationDate?: unknown,
+): string {
+  const cleanPrefix = (prefix || 'SYN-CI').trim().toUpperCase() || 'SYN-CI';
+  const regDateCode = formatRegistrationDateCode(registrationDate);
+  const regJsDate = toJsDate(registrationDate) || new Date();
+  const teachingYear = extractTeachingStartYear(teachingStartDate, regJsDate.getFullYear());
+  const existingSet = new Set<string>();
+  for (const m of existingMatricules) {
+    if (m) existingSet.add(m.trim().toUpperCase());
+  }
+
+  let seq = computeNextSequentialMemberNumber(existingMatricules);
+  for (let attempt = 0; attempt < 1000; attempt++) {
+    const seq5 = String(seq).padStart(5, '0');
+    const candidate = `${cleanPrefix}-${regDateCode}-${seq5}-${teachingYear}`;
+    if (!existingSet.has(candidate)) {
+      return candidate;
+    }
+    seq += 1;
+  }
+  const fallbackSeq5 = String((Date.now() % 99999) + 1).padStart(5, '0');
+  return `${cleanPrefix}-${regDateCode}-${fallbackSeq5}-${teachingYear}`;
+}
+
+export function matriculeMatchesTeachingYear(
+  matricule?: string | null,
+  teachingStartDate?: string | null,
+): boolean {
+  const cleanMat = (matricule || '').trim().toUpperCase();
+  if (!cleanMat) return true;
+  const trimmedDate = (teachingStartDate || '').trim();
+  const match = /\b(19\d{2}|20\d{2})\b/.exec(trimmedDate);
+  if (match) {
+    const teachingYear = match[1];
+    return new RegExp(`-\\d{6}-\\d{5}-${teachingYear}$`).test(cleanMat);
+  }
+  return /-\d{6}-\d{5}-\d{4}$/.test(cleanMat);
+}
+
+export function convertMatriculeWithTeachingYear(
+  oldMatricule: string,
+  prefix: string,
+  teachingStartDate?: string | null,
+  existingMatricules: Iterable<string> = [],
+  registrationDate?: unknown,
+): string {
+  const cleanOld = (oldMatricule || '').trim().toUpperCase();
+  const cleanPrefix = (prefix || 'SYN-CI').trim().toUpperCase() || 'SYN-CI';
+  const regDateCode = formatRegistrationDateCode(registrationDate);
+  const regJsDate = toJsDate(registrationDate) || new Date();
+  const teachingYear = extractTeachingStartYear(teachingStartDate, regJsDate.getFullYear());
+
+  const existingSet = new Set(
+    Array.from(existingMatricules)
+      .map((m) => m.trim().toUpperCase())
+      .filter((m) => m && m !== cleanOld),
+  );
+
+  const existingSeq = extractMatriculeSequenceNumber(cleanOld);
+  if (existingSeq !== null) {
+    const seq5 = String(existingSeq).padStart(5, '0');
+    const candidate = `${cleanPrefix}-${regDateCode}-${seq5}-${teachingYear}`;
+    if (!existingSet.has(candidate)) {
+      return candidate;
+    }
+  }
+
+  return buildMemberMatricule(prefix, teachingStartDate, existingMatricules, registrationDate);
+}
+
 export interface PlatformSettings {
   id: string;
   unionName: string;
