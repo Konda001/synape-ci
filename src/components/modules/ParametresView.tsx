@@ -37,6 +37,7 @@ import {
   MemberDossier,
   PlatformSettings,
   resolveCardSignatureDate,
+  resolveMatriculePrefix,
   resolveSecretaryGeneralName,
   resolveStampConfig,
   resolveStampModel,
@@ -164,7 +165,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
   const [savingStamp, setSavingStamp] = useState(false);
   const [savedStampBanner, setSavedStampBanner] = useState(false);
   const [matriculePrefix, setMatriculePrefix] = useState(
-    settings?.matriculePrefix || 'SYN-CI',
+    resolveMatriculePrefix(settings?.matriculePrefix),
   );
   const [cardValidityYears, setCardValidityYears] = useState(
     String(settings?.cardValidityYears ?? 3),
@@ -190,7 +191,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
     const resolvedM = resolveStampModel(settings.stampModel);
     setStampModel(resolvedM);
     setStampConfig(resolveStampConfig(resolvedM, settings.stampConfig));
-    setMatriculePrefix(settings.matriculePrefix);
+    setMatriculePrefix(resolveMatriculePrefix(settings.matriculePrefix));
     setCardValidityYears(String(settings.cardValidityYears));
     setAnnualDuesFcfa(String(settings.annualDuesFcfa));
     setCotisationsEnabled(settings.cotisationsEnabled);
@@ -383,7 +384,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         secretaryGeneral: resolveSecretaryGeneralName(secretaryGeneral).slice(0, 120),
         stampModel: resolvedModel,
         stampConfig: cleanStampCfg,
-        matriculePrefix: matriculePrefix.trim().toUpperCase().slice(0, 20),
+        matriculePrefix: resolveMatriculePrefix(matriculePrefix),
         cardValidityYears: Math.max(1, Math.min(10, Number(cardValidityYears) || 3)),
         annualDuesFcfa: Math.max(0, Math.min(1000000, Number(annualDuesFcfa) || 12000)),
         cotisationsEnabled,

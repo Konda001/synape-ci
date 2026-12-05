@@ -20,6 +20,7 @@ import {
   MemberDossier,
   MemberStatus,
   PlatformSettings,
+  resolveMatriculePrefix,
   UserAccount,
 } from '../../types/synapeci';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
@@ -126,7 +127,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const handleSyncMatriculeWithTeachingYear = async (member: MemberDossier) => {
     if (!currentUser || !member.matricule) return;
     setBusyId(member.id);
-    const prefix = settings?.matriculePrefix || 'SYN-CI';
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const nextMatricule = convertMatriculeWithTeachingYear(
       member.matricule,
       prefix,
@@ -270,7 +271,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher par nom, matricule SYN-CI, CNI ou établissement..."
+            placeholder="Rechercher par nom, matricule SYNAPE-CI, CNI ou établissement..."
             className="w-full pl-9 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
           />
         </div>
@@ -475,6 +476,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                         !matriculeMatchesTeachingYear(
                           selectedMember.matricule,
                           selectedMember.teachingStartDate,
+                          resolveMatriculePrefix(settings?.matriculePrefix),
                         ) && (
                           <button
                             type="button"

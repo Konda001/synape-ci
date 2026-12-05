@@ -353,6 +353,15 @@ export function resolveStampConfig(
 }
 
 export const OFFICIAL_SG_DEFAULT_NAME = 'YOBOUE Kouakou';
+export const DEFAULT_MATRICULE_PREFIX = 'SYNAPE-CI';
+
+export function resolveMatriculePrefix(prefix?: string | null): string {
+  const trimmed = (prefix || '').trim().toUpperCase();
+  if (!trimmed || trimmed === 'SYN-CI') {
+    return DEFAULT_MATRICULE_PREFIX;
+  }
+  return trimmed.slice(0, 20);
+}
 
 export function resolveSecretaryGeneralName(name?: string | null): string {
   const trimmed = (name || '').trim();
@@ -477,9 +486,9 @@ export function computeTeachingSeniorityLabel(teachingStartDate?: string | null)
 
 /**
  * Extracts the 5-digit sequential registration number from any SYNAPE-CI matricule format:
- *   - SYN-CI-261205-00101-2014 -> 101
- *   - SYN-CI-2026-00101-2014   -> 101
- *   - SYN-CI-2026-000101       -> 101
+ *   - SYNAPE-CI-261205-00101-2014 -> 101
+ *   - SYN-CI-2026-00101-2014      -> 101
+ *   - SYN-CI-2026-000101          -> 101
  */
 export function extractMatriculeSequenceNumber(matricule?: string | null): number | null {
   const clean = (matricule || '').trim().toUpperCase();
@@ -514,7 +523,7 @@ export function computeNextSequentialMemberNumber(existingMatricules: Iterable<s
 /**
  * Builds an official SYNAPE-CI matricule with 4 structured blocks:
  *   <PREFIX>-<YYMMDD>-<SEQ5>-<TEACHING_YEAR4>
- *   e.g. SYN-CI-261205-00101-2014
+ *   e.g. SYNAPE-CI-261205-00101-2014
  */
 export function buildMemberMatricule(
   prefix: string,
@@ -522,7 +531,7 @@ export function buildMemberMatricule(
   existingMatricules: Iterable<string> = [],
   registrationDate?: unknown,
 ): string {
-  const cleanPrefix = (prefix || 'SYN-CI').trim().toUpperCase() || 'SYN-CI';
+  const cleanPrefix = resolveMatriculePrefix(prefix);
   const regDateCode = formatRegistrationDateCode(registrationDate);
   const regJsDate = toJsDate(registrationDate) || new Date();
   const teachingYear = extractTeachingStartYear(teachingStartDate, regJsDate.getFullYear());
@@ -547,9 +556,14 @@ export function buildMemberMatricule(
 export function matriculeMatchesTeachingYear(
   matricule?: string | null,
   teachingStartDate?: string | null,
+  expectedPrefix?: string | null,
 ): boolean {
   const cleanMat = (matricule || '').trim().toUpperCase();
   if (!cleanMat) return true;
+  const cleanPrefix = resolveMatriculePrefix(expectedPrefix);
+  if (!cleanMat.startsWith(`${cleanPrefix}-`)) {
+    return false;
+  }
   const trimmedDate = (teachingStartDate || '').trim();
   const match = /\b(19\d{2}|20\d{2})\b/.exec(trimmedDate);
   if (match) {
@@ -567,7 +581,7 @@ export function convertMatriculeWithTeachingYear(
   registrationDate?: unknown,
 ): string {
   const cleanOld = (oldMatricule || '').trim().toUpperCase();
-  const cleanPrefix = (prefix || 'SYN-CI').trim().toUpperCase() || 'SYN-CI';
+  const cleanPrefix = resolveMatriculePrefix(prefix);
   const regDateCode = formatRegistrationDateCode(registrationDate);
   const regJsDate = toJsDate(registrationDate) || new Date();
   const teachingYear = extractTeachingStartYear(teachingStartDate, regJsDate.getFullYear());
@@ -587,7 +601,7 @@ export function convertMatriculeWithTeachingYear(
     }
   }
 
-  return buildMemberMatricule(prefix, teachingStartDate, existingMatricules, registrationDate);
+  return buildMemberMatricule(cleanPrefix, teachingStartDate, existingMatricules, registrationDate);
 }
 
 export interface PlatformSettings {

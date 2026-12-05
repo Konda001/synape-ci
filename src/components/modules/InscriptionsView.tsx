@@ -22,6 +22,7 @@ import {
   computeTeachingSeniorityLabel,
   MemberDossier,
   PlatformSettings,
+  resolveMatriculePrefix,
   StaffCategory,
   UserAccount,
 } from '../../types/synapeci';
@@ -264,7 +265,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const handleValidate = async (member: MemberDossier) => {
     if (!currentUser) return;
     setProcessingId(member.id);
-    const prefix = settings?.matriculePrefix || 'SYN-CI';
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const matricule = buildMemberMatricule(
       prefix,
       member.teachingStartDate,

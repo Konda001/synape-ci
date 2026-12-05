@@ -53,6 +53,7 @@ import {
   MemberDossier,
   NavSectionId,
   PlatformSettings,
+  resolveMatriculePrefix,
   resolveSecretaryGeneralName,
   resolveStampModel,
   SiteShowcaseConfig,
@@ -1195,7 +1196,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   };
 
   const liveCardPreview = useMemo(() => {
-    const prefix = (settings?.matriculePrefix || 'SYN-CI').trim().toUpperCase() || 'SYN-CI';
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const currentYear = new Date().getFullYear();
     const regDateCode = formatRegistrationDateCode(new Date());
     const teachingYearSuffix = teachingStartDate.trim()
@@ -1212,7 +1213,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       functionTitle: functionTitle || staffCategory,
       photoUrl: photoChoice,
       memberSignatureUrl,
-      qrToken: submittedDossierId ? `DOSSIER-${submittedDossierId}` : 'QR-SYN-CI-APERCU',
+      qrToken: submittedDossierId ? `DOSSIER-${submittedDossierId}` : 'QR-SYNAPE-CI-APERCU',
       memberStatus: 'en_attente' as const,
       cardStatus: 'non_emise' as const,
       secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
@@ -1632,7 +1633,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
               Comparez les deux modèles officiels (Modèle 1 Institutionnel et Modèle 2 Vert &amp;
               Orange). Votre N° suit la structure{' '}
               <span className="font-mono-tabular font-semibold text-slate-700">
-                SYN-CI-AAMMJJ-XXXXX-AAAA
+                SYNAPE-CI-AAMMJJ-XXXXX-AAAA
               </span>{' '}
               (indicatif, date d&apos;inscription, rang séquentiel d&apos;inscrit et année de début
               d&apos;enseignement).

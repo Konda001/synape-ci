@@ -138,7 +138,7 @@ export const ENROLLMENT_STEPS = [
     step: '03',
     title: 'Attribution du matricule permanent',
     description:
-      'Le système génère un identifiant national unique (SYN-CI-AAMMJJ-XXXXX-AAAA) et un jeton cryptographique QR.',
+      'Le système génère un identifiant national unique (SYNAPE-CI-AAMMJJ-XXXXX-AAAA) et un jeton cryptographique QR.',
   },
   {
     step: '04',
@@ -208,7 +208,7 @@ export const PLATFORM_MODULES_OVERVIEW: {
     id: 'verification',
     title: 'Vérification',
     subtitle: 'Contrôle QR Code',
-    purpose: 'Scan caméra, import d’image QR ou recherche par matricule SYN-CI.',
+    purpose: 'Scan caméra, import d’image QR ou recherche par matricule SYNAPE-CI.',
   },
   {
     id: 'structures',
