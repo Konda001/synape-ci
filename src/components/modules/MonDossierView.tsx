@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   CheckCircle2,
   CreditCard,
@@ -10,7 +11,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { db, withFirestoreRetry } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   findOpenCardRequestForMember,
@@ -18,8 +19,12 @@ import {
   sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
 } from '../../lib/memberFirebaseHelpers';
+import {
+  dispatchCardRequestNotifications,
+  formatFriendlyFirestoreError,
+} from '../../lib/notificationService';
 import { ROLE_LABELS } from '../../lib/rbac';
-import { EDUCATOR_PORTRAITS } from '../../data/ivoryCoastRegions';
+import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
   CardRequest,
   CardRequestStatus,
@@ -30,10 +35,12 @@ import {
   extractIsoDateFromFirestore,
   MemberDossier,
   PlatformSettings,
+  RegionGeoNode,
   SiteShowcaseConfig,
   UserAccount,
 } from '../../types/synapeci';
 import { MemberCard3D } from '../three/MemberCard3D';
+import { CardRequestToast, CardRequestToastState } from '../ui/CardRequestToast';
 import { MemberSignatureField } from '../ui/MemberSignatureField';
 import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
@@ -41,6 +48,7 @@ import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
 interface MonDossierViewProps {
   ownMembers: MemberDossier[];
   cardRequests: CardRequest[];
+  regions?: RegionGeoNode[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
   siteConfig: SiteShowcaseConfig | null;
@@ -65,12 +73,14 @@ const REQUEST_TYPE_LABELS: Record<CardRequestType, string> = {
 export const MonDossierView: React.FC<MonDossierViewProps> = ({
   ownMembers,
   cardRequests,
+  regions,
   currentUser,
   settings,
   siteConfig,
   onGoToAdhesion,
   onGoToVerification,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const isSuspended = currentUser?.status === 'suspendu';
 
   const [editingPhotoForId, setEditingPhotoForId] = useState<string | null>(null);
@@ -85,9 +95,12 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
   const [requestType, setRequestType] = useState<CardRequestType>('premiere_carte');
   const requestTemplate: CardTemplateId = 'modele_1';
   const [requestNotes, setRequestNotes] = useState('');
+  const [requestNotifyEmail, setRequestNotifyEmail] = useState('');
+  const [requestNotifyPhone, setRequestNotifyPhone] = useState('');
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [screenNotification, setScreenNotification] = useState<CardRequestToastState | null>(null);
 
   const openPhotoEditor = (member: MemberDossier) => {
     setFeedback(null);
@@ -111,6 +124,8 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
           : 'premiere_carte',
     );
     setRequestNotes('');
+    setRequestNotifyEmail((member.email || currentUser?.email || '').trim());
+    setRequestNotifyPhone((member.phone || '').trim());
   };
 
   const handleSavePhotoAndDetails = async (member: MemberDossier, resubmitRejected = false) => {
@@ -132,7 +147,12 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
 
     try {
       const authorizedUids = isPendingOrRejected
-        ? await resolveAuthorizedUidsForRegion(member.region, member.createdBy, member.authorizedUids)
+        ? await resolveAuthorizedUidsForRegion(
+            member.region,
+            member.createdBy,
+            member.authorizedUids,
+            activeRegions,
+          )
         : member.authorizedUids;
 
       const batch = writeBatch(db);
@@ -242,23 +262,101 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
         createdAt: serverTimestamp(),
       });
 
-      await batch.commit();
+      await withFirestoreRetry(() => batch.commit());
       setEditingPhotoForId(null);
-      setFeedback({
-        type: 'ok',
-        text: resubmitRejected
-          ? 'Dossier corrigé et soumis à nouveau à votre délégation avec votre portrait actualisé.'
-          : 'Votre photo officielle sur fond gris clair studio a été enregistrée pour votre carte.',
+      const okMsg = resubmitRejected
+        ? 'Dossier corrigé et soumis à nouveau à votre délégation avec votre portrait actualisé.'
+        : 'Votre photo officielle sur fond gris clair studio a été enregistrée pour votre carte.';
+      setFeedback({ type: 'ok', text: okMsg });
+      setScreenNotification({
+        type: 'success',
+        title: resubmitRejected ? 'Dossier resoumis' : 'Portrait mis à jour',
+        message: okMsg,
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+      const friendly = formatFriendlyFirestoreError(error);
+      console.error('MonDossier photo update error:', error);
+      setFeedback({ type: 'err', text: friendly });
+      setScreenNotification({
+        type: 'error',
+        title: "Échec de l'enregistrement",
+        message: friendly,
+      });
     } finally {
       setBusyId(null);
     }
   };
 
   const handleSubmitCardRequest = async (member: MemberDossier) => {
-    if (!currentUser) return;
+    if (!currentUser) {
+      const msg = 'Votre session a expiré. Veuillez vous reconnecter pour envoyer la demande.';
+      setFeedback({ type: 'err', text: msg });
+      setScreenNotification({
+        type: 'error',
+        title: 'Demande non envoyée',
+        message: msg,
+      });
+      return;
+    }
+
+    if (member.status === 'rejete') {
+      const msg =
+        "Votre dossier d'adhésion a été rejeté. Corrigez et resoumettez d'abord votre dossier avant d'envoyer une demande de carte.";
+      setFeedback({ type: 'err', text: msg });
+      setScreenNotification({
+        type: 'error',
+        title: 'Dossier rejeté à corriger',
+        message: msg,
+      });
+      return;
+    }
+
+    if (member.status === 'radie' || member.status === 'suspendu') {
+      const msg =
+        "Votre statut syndical ne permet pas l'émission d'une carte. Contactez votre délégation régionale.";
+      setFeedback({ type: 'err', text: msg });
+      setScreenNotification({
+        type: 'error',
+        title: 'Demande non autorisée',
+        message: msg,
+      });
+      return;
+    }
+
+    const existingOpen = findOpenCardRequestForMember(
+      cardRequests.filter((r) => r.memberId === member.id),
+      member.id,
+    );
+    if (existingOpen) {
+      const msg = `Une demande de carte (${existingOpen.id}) est déjà en cours de traitement pour ce dossier.`;
+      setFeedback({ type: 'err', text: msg });
+      setScreenNotification({
+        type: 'error',
+        title: 'Demande déjà en cours',
+        message: msg,
+      });
+      setRequestModalMemberId(null);
+      return;
+    }
+
+    const notifyEmail = (requestNotifyEmail.trim() || member.email || currentUser.email || '').slice(
+      0,
+      160,
+    );
+    const notifyPhone = (requestNotifyPhone.trim() || member.phone || '').slice(0, 30);
+
+    if (notifyPhone.length < 6) {
+      const msg =
+        'Veuillez renseigner un numéro WhatsApp / téléphone valide (au moins 6 caractères) pour recevoir la notification.';
+      setFeedback({ type: 'err', text: msg });
+      setScreenNotification({
+        type: 'error',
+        title: 'Numéro WhatsApp requis',
+        message: msg,
+      });
+      return;
+    }
+
     setFeedback(null);
     setBusyId(member.id);
 
@@ -269,26 +367,42 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
       member.photoUrl,
       EDUCATOR_PORTRAITS.maleSenior,
     );
+    const safeSignature = sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl);
+    const safeFullName =
+      `${member.lastName} ${member.firstName}`.trim().slice(0, 160) || 'Membre SYNAPE-CI';
+    const safeEstablishment =
+      (member.establishment || '').trim().length >= 2
+        ? member.establishment.trim().slice(0, 140)
+        : 'Établissement privé';
+    const safeFunctionTitle =
+      (member.functionTitle || '').trim().length >= 2
+        ? member.functionTitle.trim().slice(0, 80)
+        : 'Personnel éducatif';
+    const safeMatricule = (member.matricule || '').slice(0, 40);
+    const safeActorName =
+      (currentUser.displayName || currentUser.email || 'Adhérent').trim().slice(0, 120) ||
+      'Adhérent SYNAPE-CI';
 
     try {
       const authorizedUids = await resolveAuthorizedUidsForRegion(
         member.region,
         currentUser.uid,
-        member.authorizedUids,
+        Array.isArray(member.authorizedUids) ? member.authorizedUids : [],
+        activeRegions,
       );
 
       const batch = writeBatch(db);
       batch.set(doc(db, 'card_requests', requestId), {
         id: requestId,
         memberId: member.id,
-        matricule: member.matricule || '',
-        fullName: `${member.lastName} ${member.firstName}`.slice(0, 160),
+        matricule: safeMatricule,
+        fullName: safeFullName,
         region: member.region,
         section: member.section,
-        establishment: member.establishment,
-        functionTitle: member.functionTitle,
+        establishment: safeEstablishment,
+        functionTitle: safeFunctionTitle,
         photoUrl: safePhoto,
-        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+        memberSignatureUrl: safeSignature,
         cardTemplate: requestTemplate,
         requestType,
         status: 'en_attente',
@@ -301,37 +415,84 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      batch.update(doc(db, 'members', member.id), {
-        cardTemplate: requestTemplate,
-        cardRequested: true,
-        updatedAt: serverTimestamp(),
-      });
+      if (member.status === 'en_attente') {
+        const pendingMemberPatch: Record<string, unknown> = {
+          cardTemplate: requestTemplate,
+          cardRequested: true,
+          authorizedUids,
+          updatedAt: serverTimestamp(),
+        };
+        if (notifyPhone.length >= 6 && notifyPhone !== member.phone) {
+          pendingMemberPatch.phone = notifyPhone;
+        }
+        if (notifyEmail !== member.email) {
+          pendingMemberPatch.email = notifyEmail;
+        }
+        batch.update(doc(db, 'members', member.id), pendingMemberPatch);
+      } else {
+        // Active member: strictly update only allowed card fields in firestore.rules
+        batch.update(doc(db, 'members', member.id), {
+          cardTemplate: requestTemplate,
+          cardRequested: true,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
         action: 'DEMANDE_CARTE_MEMBRE',
         targetType: 'carte',
         targetId: requestId,
-        summary: `Demande de carte (${REQUEST_TYPE_LABELS[requestType]} · ${requestTemplate}) déposée par ${member.lastName} ${member.firstName}.`.slice(
+        summary: `Demande de carte (${REQUEST_TYPE_LABELS[requestType]} · ${requestTemplate}) déposée par ${safeFullName}.`.slice(
           0,
           300,
         ),
         actorUid: currentUser.uid,
-        actorName: (currentUser.displayName || currentUser.email || 'Adhérent').slice(0, 120),
+        actorName: safeActorName.length >= 2 ? safeActorName : 'Adhérent SYNAPE-CI',
         actorRole: currentUser.role,
         region: member.region,
         createdAt: serverTimestamp(),
       });
 
-      await batch.commit();
+      await withFirestoreRetry(() => batch.commit());
       setRequestModalMemberId(null);
       setRequestNotes('');
+
+      const delivery = await dispatchCardRequestNotifications({
+        requestId,
+        memberName: safeFullName,
+        memberEmail: notifyEmail,
+        memberPhone: notifyPhone,
+        requestType,
+        requestTypeLabel: REQUEST_TYPE_LABELS[requestType],
+        matricule: safeMatricule,
+        region: member.region,
+        section: member.section,
+        notes: requestNotes.trim(),
+        unionName: settings?.acronym || 'SYNAPE-CI',
+      });
+
+      const okText = `Votre demande de carte (${REQUEST_TYPE_LABELS[requestType]} · ${requestId}) est bien partie vers votre délégation et l'atelier CR80.`;
       setFeedback({
         type: 'ok',
-        text: `Votre demande de carte (${REQUEST_TYPE_LABELS[requestType]}) a été transmise à votre délégation et à l'atelier CR80.`,
+        text: okText,
+      });
+      setScreenNotification({
+        type: 'success',
+        title: 'Demande de carte envoyée avec succès',
+        message: okText,
+        requestId,
+        delivery,
       });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `card_requests/${requestId}`);
+      const friendly = formatFriendlyFirestoreError(error);
+      console.error('Card request submission failed:', error);
+      setFeedback({ type: 'err', text: friendly });
+      setScreenNotification({
+        type: 'error',
+        title: "La demande de carte n'a pas pu être envoyée",
+        message: friendly,
+      });
     } finally {
       setBusyId(null);
     }
@@ -339,6 +500,11 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
 
   return (
     <div className="space-y-6">
+      <CardRequestToast
+        notification={screenNotification}
+        onClose={() => setScreenNotification(null)}
+      />
+
       <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0E7C3A]">
@@ -394,7 +560,11 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
               : 'bg-red-50 border-red-200 text-red-800'
           }`}
         >
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0E7C3A]" />
+          {feedback.type === 'ok' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0E7C3A]" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+          )}
           <span>{feedback.text}</span>
         </div>
       )}
@@ -442,6 +612,8 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                   (member.cardStatus === 'non_emise' ||
                     member.cardStatus === 'a_produire' ||
                     member.cardStatus === 'revoquee')));
+            const canRequestCard =
+              !openRequest && (member.status === 'actif' || member.status === 'en_attente');
 
             return (
               <div
@@ -498,11 +670,22 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                           </span>
                         )}
                       </div>
+                      <div>
+                        <span className="text-slate-500 block">Contacts de notification</span>
+                        <span className="font-mono-tabular font-medium text-slate-900 block">
+                          {member.phone || 'Téléphone non renseigné'}
+                        </span>
+                        <span className="text-[11px] text-slate-600 truncate block">
+                          {member.email || currentUser?.email || 'Email non renseigné'}
+                        </span>
+                      </div>
                     </div>
 
                     {member.rejectionReason && member.status === 'rejete' && (
                       <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800">
-                        Motif du rejet : {member.rejectionReason}
+                        Motif du rejet : {member.rejectionReason}. Veuillez corriger votre dossier
+                        et cliquer sur « Corriger photo, signature &amp; resoumettre » avant de
+                        demander une carte.
                       </div>
                     )}
 
@@ -528,7 +711,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                           </button>
                         )}
 
-                        {!openRequest && (
+                        {canRequestCard && (
                           <button
                             type="button"
                             onClick={() =>
@@ -557,7 +740,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                       {memberRequests.length === 0 ? (
                         <div className="text-xs text-slate-500">
                           Aucune demande de carte séparée enregistrée pour l&apos;instant. Cliquez
-                          sur « Demander ma carte officielle » pour choisir votre modèle.
+                          sur « Demander ma carte officielle » pour déposer votre demande.
                         </div>
                       ) : (
                         <div className="space-y-2">
@@ -772,6 +955,33 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                         <div className="w-full px-3 py-2 text-xs font-semibold rounded-lg bg-[#0E7C3A] text-white text-center">
                           Modèle 1 · Institutionnel (Officiel)
                         </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          E-mail de notification *
+                        </label>
+                        <input
+                          type="email"
+                          maxLength={160}
+                          value={requestNotifyEmail}
+                          onChange={(e) => setRequestNotifyEmail(e.target.value)}
+                          placeholder="membre@etablissement.ci"
+                          className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Numéro WhatsApp (notification) *
+                        </label>
+                        <input
+                          maxLength={30}
+                          value={requestNotifyPhone}
+                          onChange={(e) => setRequestNotifyPhone(e.target.value)}
+                          placeholder="+225 07 00 00 00 00"
+                          className="w-full px-3 py-2 text-xs font-mono-tabular border border-slate-200 rounded-lg bg-white"
+                        />
                       </div>
                     </div>
 

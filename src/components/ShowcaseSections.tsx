@@ -24,7 +24,7 @@ import {
   Map,
 } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { db, withFirestoreRetry } from '../lib/firebase';
 import { resolveAssetUrl } from '../lib/assetUrl';
 import {
   buildCniLockKey,
@@ -32,6 +32,10 @@ import {
   sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
 } from '../lib/memberFirebaseHelpers';
+import {
+  dispatchCardRequestNotifications,
+  formatFriendlyFirestoreError,
+} from '../lib/notificationService';
 import { WorkspaceTabId } from '../lib/rbac';
 import {
   EDUCATOR_PORTRAITS,
@@ -66,6 +70,7 @@ import {
 } from '../types/synapeci';
 import { MemberCard3D } from './three/MemberCard3D';
 import { NationalTerritorial3D } from './three/NationalTerritorial3D';
+import { CardRequestToast, CardRequestToastState } from './ui/CardRequestToast';
 import { MemberSignatureField } from './ui/MemberSignatureField';
 import { PortraitSelectorField } from './ui/PortraitSelectorField';
 import { SynapeciCrest, Tactile3DCard } from './ui/SynapeciCrest';
@@ -972,6 +977,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [screenNotification, setScreenNotification] = useState<CardRequestToastState | null>(null);
   const [submittedDossierId, setSubmittedDossierId] = useState<string | null>(null);
   const [liveCounter, setLiveCounter] = useState<PublicMemberCounter | null>(memberCounter);
 
@@ -1276,22 +1282,52 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         createdAt: serverTimestamp(),
       });
 
-      await batch.commit();
+      await withFirestoreRetry(() => batch.commit());
       window.sessionStorage.removeItem(ADHESION_DRAFT_KEY);
       setPendingAutoSubmit(false);
       setSubmittedDossierId(memberId);
-      setFeedback({
-        type: 'ok',
-        text: requestCardWithSignup
-          ? `Dossier ${memberId} et demande de carte (Modèle 1 Institutionnel) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
-          : `Dossier ${memberId} enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`,
+
+      const safeEmail = (email.trim() || actor.email || '').slice(0, 160);
+      const delivery = requestCardWithSignup
+        ? await dispatchCardRequestNotifications({
+            requestId: cardReqId,
+            memberName: safeFullName,
+            memberEmail: safeEmail,
+            memberPhone: phone.trim().slice(0, 30),
+            requestType: 'premiere_carte',
+            requestTypeLabel: 'Première carte officielle',
+            matricule: '',
+            region: region.slice(0, 80),
+            section: section.slice(0, 80),
+            notes: "Demande initiale jointe lors de l'inscription en ligne.",
+            unionName: settings?.acronym || 'SYNAPE-CI',
+          })
+        : null;
+
+      const okMsg = requestCardWithSignup
+        ? `Dossier ${memberId} et demande de carte (Modèle 1 Institutionnel) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
+        : `Dossier ${memberId} enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`;
+      setFeedback({ type: 'ok', text: okMsg });
+      setScreenNotification({
+        type: 'success',
+        title: requestCardWithSignup
+          ? 'Adhésion et demande de carte envoyées'
+          : "Dossier d'adhésion enregistré",
+        message: okMsg,
+        requestId: requestCardWithSignup ? cardReqId : undefined,
+        delivery,
       });
     } catch (error) {
       setPendingAutoSubmit(false);
-      const msg = error instanceof Error ? error.message : String(error);
+      const friendly = formatFriendlyFirestoreError(error);
       setFeedback({
         type: 'err',
-        text: `Impossible d'enregistrer la demande : ${msg}`,
+        text: `Impossible d'enregistrer la demande : ${friendly}`,
+      });
+      setScreenNotification({
+        type: 'error',
+        title: "Échec de l'envoi de la demande",
+        message: friendly,
       });
     } finally {
       setSubmitting(false);
@@ -1380,6 +1416,11 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
 
   return (
     <div className="space-y-8 pt-2">
+      <CardRequestToast
+        notification={screenNotification}
+        onClose={() => setScreenNotification(null)}
+      />
+
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <div className="text-xs font-bold uppercase tracking-wider text-[#0E7C3A]">

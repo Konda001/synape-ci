@@ -746,7 +746,11 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(qrToken) && isSecretaryGeneral();
+      allow delete: if isValidId(qrToken) && isVerifiedEmail() && (
+        isSecretaryGeneral() ||
+        isNationalAdmin() ||
+        (isRegionalOfficer() && resource != null && existing().region == userRecord().assignedRegion)
+      );
     }
 
     // /card_requests/{requestId} — Wide-scale Card Requests (New Card, Renewal, Duplicate)
@@ -838,7 +842,11 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(requestId) && isSecretaryGeneral();
+      allow delete: if isValidId(requestId) && isVerifiedEmail() && (
+        isSecretaryGeneral() ||
+        isNationalAdmin() ||
+        (isRegionalOfficer() && resource != null && existing().region == userRecord().assignedRegion)
+      );
     }
 
     // /officer_routing/{scopeId} — Non-PII Officer UID Routing Table

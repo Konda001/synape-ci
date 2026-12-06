@@ -297,6 +297,13 @@ export function canRevokeCards(
   return canValidateDossiers(user, firebaseEmail);
 }
 
+export function canDeleteCards(
+  user: UserAccount | null | undefined,
+  firebaseEmail?: string | null,
+): boolean {
+  return canRevokeCards(user, firebaseEmail);
+}
+
 export function canCreateStructures(
   user: UserAccount | null | undefined,
   firebaseEmail?: string | null,

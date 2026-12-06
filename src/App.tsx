@@ -1017,6 +1017,7 @@ function UnifiedPortalApp() {
                 <MonDossierView
                   ownMembers={ownMembers}
                   cardRequests={ownCardRequests}
+                  regions={activeRegions}
                   currentUser={currentUser}
                   settings={settings}
                   siteConfig={siteConfig}

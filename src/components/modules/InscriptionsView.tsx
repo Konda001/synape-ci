@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck2, UserPlus, XCircle } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { db, withFirestoreRetry } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   buildCniLockKey,
@@ -9,6 +9,10 @@ import {
   sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
 } from '../../lib/memberFirebaseHelpers';
+import {
+  dispatchCardRequestNotifications,
+  formatFriendlyFirestoreError,
+} from '../../lib/notificationService';
 import {
   canEnrollMembers,
   canValidateDossiers,
@@ -32,6 +36,7 @@ import {
   StaffCategory,
   UserAccount,
 } from '../../types/synapeci';
+import { CardRequestToast, CardRequestToastState } from '../ui/CardRequestToast';
 import { MemberSignatureField } from '../ui/MemberSignatureField';
 import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 
@@ -89,6 +94,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const cardTemplate: CardTemplateId = 'modele_1';
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [screenNotification, setScreenNotification] = useState<CardRequestToastState | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [liveCounter, setLiveCounter] = useState<PublicMemberCounter | null>(memberCounter ?? null);
 
@@ -355,7 +361,13 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         createdAt: serverTimestamp(),
       });
 
-      await batch.commit();
+      await withFirestoreRetry(() => batch.commit());
+      const submittedFullName = `${lastName.trim().toUpperCase()} ${firstName.trim()}`;
+      const submittedEmail = email.trim();
+      const submittedPhone = phone.trim();
+      const submittedRegion = region;
+      const submittedSection = section;
+
       setFirstName('');
       setLastName('');
       setCniNumber('');
@@ -365,13 +377,40 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       setFunctionTitle('');
       setTeachingStartDate('');
       setMemberSignatureUrl('');
-      setFeedback({
-        type: 'ok',
-        text: "Dossier d'adhésion et demande de carte enregistrés en attente de validation. Aucune carte ne sera produite avant contrôle.",
-      });
+      const okMsg =
+        "Dossier d'adhésion et demande de carte enregistrés en attente de validation. Aucune carte ne sera produite avant contrôle.";
+      setFeedback({ type: 'ok', text: okMsg });
       setSubTab('queue');
+
+      const delivery = await dispatchCardRequestNotifications({
+        eventType: 'demande',
+        requestId: cardReqId,
+        memberName: submittedFullName,
+        memberEmail: submittedEmail,
+        memberPhone: submittedPhone,
+        requestType: 'premiere_carte',
+        requestTypeLabel: 'Première carte officielle',
+        matricule: '',
+        region: submittedRegion,
+        section: submittedSection,
+        notes: 'Demande de carte créée lors de l’enrôlement en section/délégation.',
+        unionName: settings?.acronym || 'SYNAPE-CI',
+      });
+      setScreenNotification({
+        type: 'success',
+        title: "Dossier d'adhésion & demande de carte enregistrés",
+        message: `${submittedFullName} (${submittedRegion})`,
+        requestId: cardReqId,
+        delivery,
+      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `members/${memberId}`);
+      const friendly = formatFriendlyFirestoreError(error);
+      setFeedback({ type: 'err', text: friendly });
+      setScreenNotification({
+        type: 'error',
+        title: "Échec de l'enregistrement du dossier",
+        message: friendly,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -489,9 +528,41 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         createdAt: serverTimestamp(),
       });
 
-      await batch.commit();
+      await withFirestoreRetry(() => batch.commit());
+      const memberFullName = `${member.lastName} ${member.firstName}`;
+      setFeedback({
+        type: 'ok',
+        text: `Dossier de ${memberFullName} validé. Matricule permanent attribué : ${matricule}.`,
+      });
+      const delivery = await dispatchCardRequestNotifications({
+        eventType: 'validation',
+        requestId: linkedPendingRequests[0]?.id || member.id,
+        memberName: memberFullName,
+        memberEmail: member.email || '',
+        memberPhone: member.phone || '',
+        requestType: 'premiere_carte',
+        requestTypeLabel: 'Adhésion validée & carte mise en production CR80',
+        matricule,
+        region: member.region,
+        section: member.section,
+        notes: 'Votre dossier est validé et votre carte passe en production.',
+        unionName: settings?.acronym || 'SYNAPE-CI',
+      });
+      setScreenNotification({
+        type: 'success',
+        title: 'Adhésion validée & matricule attribué',
+        message: `${memberFullName} · ${matricule}`,
+        requestId: linkedPendingRequests[0]?.id || member.id,
+        delivery,
+      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+      const friendly = formatFriendlyFirestoreError(error);
+      setFeedback({ type: 'err', text: friendly });
+      setScreenNotification({
+        type: 'error',
+        title: 'Échec de la validation du dossier',
+        message: friendly,
+      });
     } finally {
       setProcessingId(null);
     }
@@ -500,12 +571,13 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const handleReject = async (member: MemberDossier) => {
     if (!currentUser) return;
     setProcessingId(member.id);
+    const rejectionReason = 'Dossier non conforme ou pièces manquantes';
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'members', member.id), {
         status: 'rejete',
         cardStatus: 'non_emise',
-        rejectionReason: 'Dossier non conforme ou pièces manquantes',
+        rejectionReason,
         updatedAt: serverTimestamp(),
       });
 
@@ -522,9 +594,41 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         region: member.region,
         createdAt: serverTimestamp(),
       });
-      await batch.commit();
+      await withFirestoreRetry(() => batch.commit());
+      const memberFullName = `${member.lastName} ${member.firstName}`;
+      setFeedback({
+        type: 'ok',
+        text: `Le dossier de ${memberFullName} a été marqué comme rejeté.`,
+      });
+      const delivery = await dispatchCardRequestNotifications({
+        eventType: 'rejetee',
+        requestId: member.id,
+        memberName: memberFullName,
+        memberEmail: member.email || '',
+        memberPhone: member.phone || '',
+        requestType: 'premiere_carte',
+        requestTypeLabel: "Dossier d'adhésion",
+        matricule: member.matricule || '',
+        region: member.region,
+        section: member.section,
+        notes: rejectionReason,
+        unionName: settings?.acronym || 'SYNAPE-CI',
+      });
+      setScreenNotification({
+        type: 'success',
+        title: "Dossier d'adhésion rejeté",
+        message: `${memberFullName} · Notification préparée`,
+        requestId: member.id,
+        delivery,
+      });
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+      const friendly = formatFriendlyFirestoreError(error);
+      setFeedback({ type: 'err', text: friendly });
+      setScreenNotification({
+        type: 'error',
+        title: 'Échec du rejet du dossier',
+        message: friendly,
+      });
     } finally {
       setProcessingId(null);
     }
@@ -532,6 +636,10 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
   return (
     <div className="space-y-6">
+      <CardRequestToast
+        notification={screenNotification}
+        onClose={() => setScreenNotification(null)}
+      />
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
