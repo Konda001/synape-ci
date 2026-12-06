@@ -504,6 +504,22 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidPublicMemberCounter(data) {
+      return data.keys().hasAll(['id', 'registeredCount', 'issuedCount', 'lastSequence', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'registeredCount', 'issuedCount', 'lastSequence', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.registeredCount is number &&
+        data.registeredCount >= 0 &&
+        data.registeredCount <= 1000000 &&
+        data.issuedCount is number &&
+        data.issuedCount >= 0 &&
+        data.issuedCount <= 1000000 &&
+        data.lastSequence is number &&
+        data.lastSequence >= 0 &&
+        data.lastSequence <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
 
     // /users/{userId} — PII & RBAC Profiles (Only SG National manages roles)
@@ -1016,6 +1032,50 @@ service cloud.firestore {
         isSecretaryGeneral();
 
       allow update: if false;
+      allow delete: if false;
+    }
+
+    // /public_stats/{statId} — Non-PII Live Member Registration Counter
+    match /public_stats/{statId} {
+      allow get: if isValidId(statId);
+      allow list: if false;
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(statId) &&
+        statId == 'member_counter' &&
+        isValidPublicMemberCounter(incoming()) &&
+        incoming().id == statId &&
+        incoming().updatedAt == request.time &&
+        (
+          isSecretaryGeneral() ||
+          isNationalAdmin() ||
+          (
+            incoming().registeredCount <= 1 &&
+            incoming().issuedCount <= 1 &&
+            incoming().lastSequence <= 1
+          )
+        );
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(statId) &&
+        statId == 'member_counter' &&
+        isValidPublicMemberCounter(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        (
+          isSecretaryGeneral() ||
+          isNationalAdmin() ||
+          isRegionalOfficer() ||
+          (
+            incoming().registeredCount >= existing().registeredCount &&
+            incoming().registeredCount <= existing().registeredCount + 1 &&
+            incoming().issuedCount >= existing().issuedCount &&
+            incoming().issuedCount <= existing().issuedCount + 1 &&
+            incoming().lastSequence >= existing().lastSequence &&
+            incoming().lastSequence <= existing().lastSequence + 1
+          )
+        );
+
       allow delete: if false;
     }
 

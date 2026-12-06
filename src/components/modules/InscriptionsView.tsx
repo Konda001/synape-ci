@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck2, UserPlus, XCircle } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
@@ -19,9 +19,15 @@ import {
   buildMemberMatricule,
   CardRequest,
   CardTemplateId,
+  computeCardExpiryDate,
+  computeNextSequentialMemberNumber,
   computeTeachingSeniorityLabel,
+  extractMatriculeSequenceNumber,
+  extractTeachingStartYear2,
+  formatRegistrationDateCode,
   MemberDossier,
   PlatformSettings,
+  PublicMemberCounter,
   resolveMatriculePrefix,
   StaffCategory,
   UserAccount,
@@ -34,6 +40,7 @@ interface InscriptionsViewProps {
   cardRequests: CardRequest[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  memberCounter?: PublicMemberCounter | null;
   firebaseEmail?: string | null;
 }
 
@@ -42,6 +49,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   cardRequests,
   currentUser,
   settings,
+  memberCounter,
   firebaseEmail,
 }) => {
   const isRegionLocked =
@@ -75,10 +83,46 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const [staffCategory, setStaffCategory] = useState<StaffCategory>('Enseignant du secondaire');
   const [photoChoice, setPhotoChoice] = useState<string>(EDUCATOR_PORTRAITS.maleSenior);
   const [memberSignatureUrl, setMemberSignatureUrl] = useState<string>('');
-  const [cardTemplate, setCardTemplate] = useState<CardTemplateId>('modele_2');
+  const cardTemplate: CardTemplateId = 'modele_1';
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [liveCounter, setLiveCounter] = useState<PublicMemberCounter | null>(memberCounter ?? null);
+
+  useEffect(() => {
+    if (memberCounter) {
+      setLiveCounter(memberCounter);
+    }
+  }, [memberCounter]);
+
+  useEffect(() => {
+    let active = true;
+    const pollCounter = () => {
+      getDoc(doc(db, 'public_stats', 'member_counter'))
+        .then((snap) => {
+          if (active && snap.exists()) {
+            setLiveCounter(snap.data() as PublicMemberCounter);
+          }
+        })
+        .catch(() => undefined);
+    };
+    pollCounter();
+    const timer = window.setInterval(pollCounter, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const nextSeqNumber = useMemo(
+    () =>
+      computeNextSequentialMemberNumber(
+        members.map((m) => m.matricule),
+        Math.max(liveCounter?.registeredCount ?? 0, liveCounter?.lastSequence ?? 0),
+      ),
+    [members, liveCounter],
+  );
+  const nextSeq5 = String(nextSeqNumber).padStart(5, '0');
 
   const selectedRegionMeta = useMemo(
     () => IVORY_COAST_REGIONS.find((r) => r.name === region) || IVORY_COAST_REGIONS[0],
@@ -164,7 +208,29 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
       const authorizedUids = await resolveAuthorizedUidsForRegion(region, currentUser.uid);
 
+      let prevReg = 0;
+      let prevIssued = 0;
+      let prevSeq = 0;
+      try {
+        const counterSnap = await getDoc(doc(db, 'public_stats', 'member_counter'));
+        if (counterSnap.exists()) {
+          const cData = counterSnap.data() as PublicMemberCounter;
+          prevReg = Number(cData.registeredCount) || 0;
+          prevIssued = Number(cData.issuedCount) || 0;
+          prevSeq = Number(cData.lastSequence) || 0;
+        }
+      } catch {
+        // fallback to 0
+      }
+
       const batch = writeBatch(db);
+      batch.set(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: prevReg + 1,
+        issuedCount: prevIssued,
+        lastSequence: prevSeq,
+        updatedAt: serverTimestamp(),
+      });
       batch.set(doc(db, 'members', memberId), {
         id: memberId,
         matricule: '',
@@ -266,18 +332,35 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     if (!currentUser) return;
     setProcessingId(member.id);
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+
+    let prevReg = 0;
+    let prevIssued = 0;
+    let prevSeq = 0;
+    try {
+      const counterSnap = await getDoc(doc(db, 'public_stats', 'member_counter'));
+      if (counterSnap.exists()) {
+        const cData = counterSnap.data() as PublicMemberCounter;
+        prevReg = Number(cData.registeredCount) || 0;
+        prevIssued = Number(cData.issuedCount) || 0;
+        prevSeq = Number(cData.lastSequence) || 0;
+      }
+    } catch {
+      // ignore read failure
+    }
+
     const matricule = buildMemberMatricule(
       prefix,
       member.teachingStartDate,
       members.map((m) => m.matricule),
       member.createdAt || new Date(),
+      prevSeq,
     );
     const qrToken = `QR-${matricule}`;
 
     const today = new Date();
-    const expiry = new Date(today);
-    expiry.setFullYear(today.getFullYear() + (settings?.cardValidityYears || 3));
-    const preferredTemplate: CardTemplateId = member.cardTemplate || 'modele_2';
+    const todayIso = today.toISOString().slice(0, 10);
+    const expiryIso = computeCardExpiryDate(today, settings?.cardValidityYears || 3);
+    const preferredTemplate: CardTemplateId = 'modele_1';
 
     try {
       const authorizedUids = await resolveAuthorizedUidsForRegion(
@@ -286,7 +369,16 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         member.authorizedUids,
       );
 
+      const assignedSeq = extractMatriculeSequenceNumber(matricule) ?? prevSeq + 1;
       const batch = writeBatch(db);
+      batch.set(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: Math.max(prevReg, members.length),
+        issuedCount: prevIssued + 1,
+        lastSequence: Math.max(prevSeq, assignedSeq),
+        updatedAt: serverTimestamp(),
+      });
+
       batch.update(doc(db, 'members', member.id), {
         status: 'actif',
         cardStatus: 'a_produire',
@@ -313,8 +405,8 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         cardStatus: 'a_produire',
         cardTemplate: preferredTemplate,
         ownerUid: member.createdBy,
-        issuedAt: today.toISOString().slice(0, 10),
-        expiresAt: expiry.toISOString().slice(0, 10),
+        issuedAt: todayIso,
+        expiresAt: expiryIso,
         updatedAt: serverTimestamp(),
       });
 
@@ -715,30 +807,25 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
           {/* Member Signature Selector (Draw on Screen or Upload Image) */}
           <MemberSignatureField value={memberSignatureUrl} onChange={setMemberSignatureUrl} />
 
-          {/* Preferred Card Model Selector */}
+          {/* Card Model Info + 10s Live Counter Preview */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-xs font-bold text-slate-900">Modèle de carte CR80 demandé</div>
+              <div className="text-xs font-bold text-slate-900">
+                Carte officielle CR80 · Modèle 1 Institutionnel
+              </div>
               <div className="text-[11px] text-slate-500">
-                Les deux modèles intègrent désormais toutes les informations recto-verso du SYNAPE-CI.
+                Prochain numéro prévisionnel (actualisé toutes les 10 s) :{' '}
+                <span className="font-mono-tabular font-semibold text-[#0E7C3A]">
+                  {resolveMatriculePrefix(settings?.matriculePrefix)}-
+                  {formatRegistrationDateCode(new Date())}-
+                  {teachingStartDate.trim() ? extractTeachingStartYear2(teachingStartDate) : 'AA'}-
+                  {nextSeq5}
+                </span>
               </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              {(['modele_1', 'modele_2'] as CardTemplateId[]).map((tpl) => (
-                <button
-                  key={tpl}
-                  type="button"
-                  onClick={() => setCardTemplate(tpl)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                    cardTemplate === tpl
-                      ? 'bg-[#0E7C3A] text-white border-[#0E7C3A]'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {tpl === 'modele_1' ? 'Modèle 1 · Institutionnel' : 'Modèle 2 · Vert & Orange'}
-                </button>
-              ))}
-            </div>
+            <span className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0E7C3A] text-white">
+              Modèle 1 · Institutionnel
+            </span>
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex justify-end gap-3">

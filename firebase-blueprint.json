@@ -1037,6 +1037,33 @@
         "senderName",
         "createdAt"
       ]
+    },
+    "PublicMemberCounter": {
+      "title": "PublicMemberCounter",
+      "description": "Compteur public sans PII des inscriptions et numéros séquentiels SYNAPE-CI.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "registeredCount": {
+          "type": "number"
+        },
+        "issuedCount": {
+          "type": "number"
+        },
+        "lastSequence": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "registeredCount", "issuedCount", "lastSequence", "updatedAt"]
     }
   },
   "firestore": {
@@ -1087,6 +1114,10 @@
     "/sms_campaigns/{campaignId}": {
       "schema": { "$ref": "#/entities/SmsCampaign" },
       "description": "Historique et diffusion des campagnes SMS aux membres."
+    },
+    "/public_stats/{statId}": {
+      "schema": { "$ref": "#/entities/PublicMemberCounter" },
+      "description": "Compteur public temps réel sans PII des inscriptions et séquences matricule."
     }
   }
 }

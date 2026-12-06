@@ -48,11 +48,14 @@ import {
 } from '../data/unionContent';
 import {
   CardTemplateId,
-  extractTeachingStartYear,
+  computeCardExpiryDate,
+  computeNextSequentialMemberNumber,
+  extractTeachingStartYear2,
   formatRegistrationDateCode,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
+  PublicMemberCounter,
   resolveMatriculePrefix,
   resolveSecretaryGeneralName,
   resolveStampModel,
@@ -195,12 +198,18 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
     const base = PUBLIC_DEMO_VERIFICATION_CARDS[selectedDemoIdx] || PUBLIC_DEMO_VERIFICATION_CARDS[0];
     return {
       ...base,
+      expiresAt: computeCardExpiryDate(base.issuedAt, settings?.cardValidityYears ?? 3),
       secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
       stampModel: resolveStampModel(settings?.stampModel),
       stampConfig: settings?.stampConfig,
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
+      contactPhone: activeSite.contactPhone,
+      contactEmail: activeSite.contactEmail,
+      contactWebsite: activeSite.contactWebsite,
+      unionName: settings?.unionName,
+      acronym: settings?.acronym,
     };
-  }, [selectedDemoIdx, settings]);
+  }, [selectedDemoIdx, settings, activeSite]);
 
   const activeRegionMeta = useMemo(
     () => IVORY_COAST_REGIONS.find((r) => r.name === selectedRegion) || IVORY_COAST_REGIONS[0],
@@ -371,7 +380,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
             {validityYears} ans
           </div>
           <div className="text-xs text-[#DF5200] font-medium">
-            2 modèles recto-verso avec QR unique
+            Modèle 1 Institutionnel recto-verso avec QR unique
           </div>
         </div>
 
@@ -427,7 +436,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/30 to-transparent flex flex-col justify-end p-5 sm:p-8">
               <div className="max-w-3xl space-y-1.5 text-white">
                 <div className="text-xs font-semibold text-[#F97316]">
-                  SYNAPE-CI · Côte d&apos;Ivoire
+                  {settings?.acronym || 'SYNAPE-CI'} · Côte d&apos;Ivoire
                 </div>
                 <p className="text-base sm:text-xl font-bold leading-snug">
                   {activeSite.heroBannerCaption}
@@ -686,8 +695,8 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
             Organisé du niveau établissement jusqu&apos;au Bureau Exécutif National à{' '}
-            {settings?.headquarters || 'Cocody, Abidjan'}, le SYNAPE-CI fédère l&apos;ensemble des
-            personnels de l&apos;enseignement privé autour de la devise «{' '}
+            {settings?.headquarters || 'Cocody, Abidjan'}, le {settings?.acronym || 'SYNAPE-CI'}{' '}
+            fédère l&apos;ensemble des personnels de l&apos;enseignement privé autour de la devise «{' '}
             {SYNAPECI_INSTITUTIONAL_CONTACT.motto} ».
           </p>
         </div>
@@ -706,6 +715,10 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
           <div className="flex items-center gap-2 text-slate-500">
             <Mail className="w-3.5 h-3.5 text-[#DF5200]" />
             <span>{siteConfig?.contactEmail || SYNAPECI_INSTITUTIONAL_CONTACT.email}</span>
+          </div>
+          <div className="flex items-center gap-2 text-slate-500">
+            <Globe className="w-3.5 h-3.5 text-[#0E7C3A]" />
+            <span>{siteConfig?.contactWebsite || SYNAPECI_INSTITUTIONAL_CONTACT.website}</span>
           </div>
         </div>
       </div>
@@ -858,6 +871,8 @@ interface PublicAdhesionViewProps {
   members: MemberDossier[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  siteConfig: SiteShowcaseConfig | null;
+  memberCounter: PublicMemberCounter | null;
   signingIn: boolean;
   onSignIn: () => Promise<void>;
   onNavigateSite: (section: SiteSectionId) => void;
@@ -877,6 +892,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   members,
   currentUser,
   settings,
+  siteConfig,
+  memberCounter,
   signingIn,
   onSignIn,
   onNavigateSite,
@@ -912,9 +929,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [memberSignatureUrl, setMemberSignatureUrl] = useState(
     initialDraft?.memberSignatureUrl || '',
   );
-  const [cardTemplate, setCardTemplate] = useState<CardTemplateId>(
-    initialDraft?.cardTemplate || 'modele_2',
-  );
+  const cardTemplate: CardTemplateId = 'modele_1';
   const [requestCardWithSignup, setRequestCardWithSignup] = useState<boolean>(
     initialDraft?.requestCardWithSignup ?? true,
   );
@@ -923,6 +938,33 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [submittedDossierId, setSubmittedDossierId] = useState<string | null>(null);
+  const [liveCounter, setLiveCounter] = useState<PublicMemberCounter | null>(memberCounter);
+
+  useEffect(() => {
+    if (memberCounter) {
+      setLiveCounter(memberCounter);
+    }
+  }, [memberCounter]);
+
+  // Poll public member registration counter every 10 seconds
+  useEffect(() => {
+    let active = true;
+    const pollCounter = () => {
+      getDoc(doc(db, 'public_stats', 'member_counter'))
+        .then((snap) => {
+          if (active && snap.exists()) {
+            setLiveCounter(snap.data() as PublicMemberCounter);
+          }
+        })
+        .catch(() => undefined);
+    };
+    pollCounter();
+    const timer = window.setInterval(pollCounter, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const selectedRegionMeta = useMemo(
     () => IVORY_COAST_REGIONS.find((r) => r.name === region) || IVORY_COAST_REGIONS[0],
@@ -974,7 +1016,6 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     staffCategory,
     photoChoice,
     memberSignatureUrl,
-    cardTemplate,
     requestCardWithSignup,
     pendingAutoSubmit,
   ]);
@@ -1074,7 +1115,29 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
 
       const authorizedUids = await resolveAuthorizedUidsForRegion(region, actor.uid);
 
+      let prevReg = 0;
+      let prevIssued = 0;
+      let prevSeq = 0;
+      try {
+        const counterSnap = await getDoc(doc(db, 'public_stats', 'member_counter'));
+        if (counterSnap.exists()) {
+          const cData = counterSnap.data() as PublicMemberCounter;
+          prevReg = Number(cData.registeredCount) || 0;
+          prevIssued = Number(cData.issuedCount) || 0;
+          prevSeq = Number(cData.lastSequence) || 0;
+        }
+      } catch {
+        // default to 0 if unavailable
+      }
+
       const batch = writeBatch(db);
+      batch.set(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: prevReg + 1,
+        issuedCount: prevIssued,
+        lastSequence: prevSeq,
+        updatedAt: serverTimestamp(),
+      });
       batch.set(doc(db, 'members', memberId), {
         id: memberId,
         matricule: '',
@@ -1162,7 +1225,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       setFeedback({
         type: 'ok',
         text: requestCardWithSignup
-          ? `Dossier ${memberId} et demande de carte (${cardTemplate === 'modele_1' ? 'Modèle 1' : 'Modèle 2'}) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
+          ? `Dossier ${memberId} et demande de carte (Modèle 1 Institutionnel) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
           : `Dossier ${memberId} enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`,
       });
     } catch (error) {
@@ -1195,18 +1258,32 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     await commitDossierToFirestore(currentUser);
   };
 
+  const nextSeqNumber = useMemo(
+    () =>
+      computeNextSequentialMemberNumber(
+        members.map((m) => m.matricule),
+        Math.max(liveCounter?.registeredCount ?? 0, liveCounter?.lastSequence ?? 0),
+      ),
+    [members, liveCounter],
+  );
+  const nextSeq5 = String(nextSeqNumber).padStart(5, '0');
+
   const liveCardPreview = useMemo(() => {
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const currentYear = new Date().getFullYear();
     const regDateCode = formatRegistrationDateCode(new Date());
-    const teachingYearSuffix = teachingStartDate.trim()
-      ? extractTeachingStartYear(teachingStartDate, currentYear)
-      : 'AAAA';
+    const teachingYear2 = teachingStartDate.trim()
+      ? extractTeachingStartYear2(teachingStartDate, currentYear)
+      : 'AA';
+    const previewLastName = (lastName || 'KOUASSI').toUpperCase();
+    const previewFirstName = firstName || 'Jean-Paul';
     return {
       matricule: submittedDossierId
         ? 'EN ATTENTE DE VALIDATION'
-        : `${prefix}-${regDateCode}-00001-${teachingYearSuffix}`,
-      fullName: `${(lastName || 'KOUASSI').toUpperCase()} ${firstName || 'Jean-Paul'}`,
+        : `${prefix}-${regDateCode}-${teachingYear2}-${nextSeq5}`,
+      fullName: `${previewLastName} ${previewFirstName}`,
+      lastName: previewLastName,
+      firstName: previewFirstName,
       region,
       section,
       establishment: establishment || 'Collège Privé Le Progrès',
@@ -1216,13 +1293,20 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       qrToken: submittedDossierId ? `DOSSIER-${submittedDossierId}` : 'QR-SYNAPE-CI-APERCU',
       memberStatus: 'en_attente' as const,
       cardStatus: 'non_emise' as const,
+      expiresAt: computeCardExpiryDate(new Date(), settings?.cardValidityYears ?? 3),
       secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
       stampModel: resolveStampModel(settings?.stampModel),
       stampConfig: settings?.stampConfig,
       headquarters: settings?.headquarters || 'Cocody, Abidjan',
+      contactPhone: siteConfig?.contactPhone,
+      contactEmail: siteConfig?.contactEmail,
+      contactWebsite: siteConfig?.contactWebsite,
+      unionName: settings?.unionName,
+      acronym: settings?.acronym,
     };
   }, [
     submittedDossierId,
+    nextSeq5,
     lastName,
     firstName,
     region,
@@ -1234,6 +1318,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     photoChoice,
     memberSignatureUrl,
     settings,
+    siteConfig,
   ]);
 
   return (
@@ -1553,28 +1638,15 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
                 <div className="text-xs font-bold text-slate-900">
-                  Préférence de carte officielle &amp; demande immédiate
+                  Carte officielle CR80 · Modèle 1 Institutionnel
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Choisissez le modèle de carte souhaité (recto-verso complet) et joignez la demande d&apos;édition.
+                  Le modèle officiel unique recto-verso intègre votre identité, votre ancienneté et le QR de vérification.
                 </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                {(['modele_1', 'modele_2'] as CardTemplateId[]).map((tpl) => (
-                  <button
-                    key={tpl}
-                    type="button"
-                    onClick={() => setCardTemplate(tpl)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
-                      cardTemplate === tpl
-                        ? 'bg-[#0E7C3A] text-white border-[#0E7C3A]'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    {tpl === 'modele_1' ? 'Modèle 1 · Institutionnel' : 'Modèle 2 · Vert & Orange'}
-                  </button>
-                ))}
-              </div>
+              <span className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0E7C3A] text-white">
+                Modèle 1 · Institutionnel
+              </span>
             </div>
 
             <label className="flex items-center gap-2.5 text-xs font-medium text-slate-800 cursor-pointer pt-1">
@@ -1630,21 +1702,18 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
               Votre future carte de membre CR80
             </h2>
             <p className="text-xs text-slate-500">
-              Comparez les deux modèles officiels (Modèle 1 Institutionnel et Modèle 2 Vert &amp;
-              Orange). Votre N° suit la structure{' '}
+              Votre numéro matricule figurant au verso suit la structure{' '}
               <span className="font-mono-tabular font-semibold text-slate-700">
-                SYNAPE-CI-AAMMJJ-XXXXX-AAAA
+                {resolveMatriculePrefix(settings?.matriculePrefix)}-AAMMJJ-AA-XXXXX
               </span>{' '}
-              (indicatif, date d&apos;inscription, rang séquentiel d&apos;inscrit et année de début
-              d&apos;enseignement).
+              (indicatif, date d&apos;inscription, 2 derniers chiffres de l&apos;année de début
+              d&apos;enseignement et bloc d&apos;inscrits{' '}
+              <strong className="font-mono-tabular text-[#0E7C3A]">#{nextSeq5}</strong> actualisé
+              automatiquement toutes les 10 secondes).
             </p>
           </div>
 
-          <MemberCard3D
-            data={liveCardPreview}
-            template={cardTemplate}
-            onTemplateChange={setCardTemplate}
-          />
+          <MemberCard3D data={liveCardPreview} />
 
           <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
             <span>Déjà membre avec carte émise ?</span>

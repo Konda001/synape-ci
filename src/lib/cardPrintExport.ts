@@ -1,12 +1,16 @@
 import QRCode from 'qrcode';
 import { resolveAssetUrl } from './assetUrl';
 import { OFFICIAL_LOGO_URL } from '../components/ui/SynapeciCrest';
-import { CardPreviewData, CardTemplateId } from '../components/three/MemberCard3D';
+import { CardPreviewData } from '../components/three/MemberCard3D';
 import { drawOfficialStampCanvas, drawSgSignatureCanvas } from './cardCanvasStamp';
+import { SYNAPECI_INSTITUTIONAL_CONTACT } from '../data/unionContent';
 import {
+  CardTemplateId,
+  computeCardExpiryDate,
   resolveCardSignatureDate,
   resolveSecretaryGeneralName,
   resolveStampModel,
+  splitFullNameParts,
 } from '../types/synapeci';
 
 const CARD_W = 1011; // 85.6mm at 300 DPI
@@ -78,7 +82,6 @@ function drawElasticText(
   }
 
   if (naturalWidth > maxWidth) {
-    // Long text: bring characters closer together, then compress horizontally without clipping
     const excess = naturalWidth - maxWidth;
     const charGaps = Math.max(1, text.length - 1);
     const lsPx = Math.max(-baseSizePx * 0.048, -((excess / charGaps) * 0.55));
@@ -105,7 +108,6 @@ function drawElasticText(
       }
     }
   } else {
-    // Short text: expand character spacing & gentle horizontal stretch to occupy free space
     const slack = maxWidth - naturalWidth;
     const charGaps = Math.max(1, text.length - 1);
     const targetBonus = Math.min(slack * 0.72, naturalWidth * 0.48);
@@ -162,7 +164,6 @@ function drawContainImage(
 
 async function renderFrontCanvas(
   data: CardPreviewData,
-  template: CardTemplateId,
   logoImg: HTMLImageElement | null,
   photoImg: HTMLImageElement | null,
   qrImg: HTMLImageElement | null,
@@ -177,7 +178,6 @@ async function renderFrontCanvas(
     data.cardStatus === 'revoquee' ||
     data.memberStatus === 'suspendu' ||
     data.memberStatus === 'radie';
-  const isUnissued = !data.matricule || data.cardStatus === 'non_emise';
 
   drawRoundedRectPath(ctx, 0, 0, CARD_W, CARD_H, 32);
   ctx.clip();
@@ -188,232 +188,16 @@ async function renderFrontCanvas(
   const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
   const stampModel = resolveStampModel(data.stampModel);
   const signatureDateFr = resolveCardSignatureDate(data.signatureDate ?? data.issuedAt);
+  const displayAcronym = (data.acronym || '').trim() || 'SYNAPE-CI';
+  const displayUnionName =
+    (data.unionName || '').trim() ||
+    "Syndicat National des Acteurs du Privé de l'Éducation de Côte d'Ivoire";
+  const { lastName, firstName } = splitFullNameParts(
+    data.fullName,
+    data.lastName,
+    data.firstName,
+  );
 
-  if (template === 'modele_2') {
-    const displayDrena = data.section
-      ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
-      : data.region;
-
-    // Top Emerald Banner
-    const topGrad = ctx.createLinearGradient(0, 0, CARD_W, 0);
-    topGrad.addColorStop(0, '#065F2C');
-    topGrad.addColorStop(0.5, '#0E7C3A');
-    topGrad.addColorStop(1, '#0A6C32');
-    ctx.fillStyle = topGrad;
-    ctx.fillRect(0, 0, CARD_W, 132);
-
-    // Logo in header
-    if (logoImg) {
-      ctx.save();
-      drawRoundedRectPath(ctx, 32, 18, 96, 96, 48);
-      ctx.clip();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(32, 18, 96, 96);
-      drawCoverImage(ctx, logoImg, 32, 18, 96, 96);
-      ctx.restore();
-    }
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 46px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('SYNAPE-CI', 148, 66);
-    ctx.fillStyle = '#ECFDF5';
-    drawElasticText(
-      ctx,
-      "Syndicat National du Personnel de l'Enseignement Privé",
-      148,
-      104,
-      830,
-      '500',
-      24,
-      '"Plus Jakarta Sans", sans-serif',
-    );
-
-    // Background watermark
-    if (logoImg) {
-      ctx.save();
-      ctx.globalAlpha = 0.16;
-      drawCoverImage(ctx, logoImg, CARD_W / 2 - 170, 200, 340, 340);
-      ctx.restore();
-    }
-
-    // CARTE DE MEMBRE strip
-    ctx.fillStyle = '#0B6E34';
-    ctx.fillRect(0, 132, CARD_W, 54);
-    ctx.fillStyle = '#DF5200';
-    ctx.fillRect(0, 182, CARD_W, 5);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 28px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('CARTE DE MEMBRE', 38, 169);
-
-    // Overlapping Right Portrait
-    const px = 768;
-    const py = 152;
-    const pw = 212;
-    const ph = 256;
-    ctx.fillStyle = '#FFFFFF';
-    drawRoundedRectPath(ctx, px - 6, py - 6, pw + 12, ph + 12, 12);
-    ctx.fill();
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.save();
-    drawRoundedRectPath(ctx, px, py, pw, ph, 8);
-    ctx.clip();
-    if (photoImg) {
-      drawCoverImage(ctx, photoImg, px, py, pw, ph);
-    } else {
-      ctx.fillStyle = '#F1F5F9';
-      ctx.fillRect(px, py, pw, ph);
-    }
-    if (isRevoked) {
-      ctx.fillStyle = 'rgba(127,29,29,0.75)';
-      ctx.fillRect(px, py, pw, ph);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 24px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('RÉVOQUÉE', px + 36, py + ph / 2);
-    }
-    ctx.restore();
-
-    // Orange N° ribbon
-    const ribGrad = ctx.createLinearGradient(0, 0, 745, 0);
-    ribGrad.addColorStop(0, '#DF5200');
-    ribGrad.addColorStop(0.65, '#EA6A15');
-    ribGrad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = ribGrad;
-    ctx.fillRect(0, 204, 745, 46);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 27px "JetBrains Mono", monospace';
-    ctx.fillText('N° :', 36, 237);
-    const numLabelW = ctx.measureText('N° :').width + 12;
-    drawElasticText(
-      ctx,
-      isUnissued ? 'EN ATTENTE' : data.matricule,
-      36 + numLabelW,
-      237,
-      695 - numLabelW,
-      '700',
-      27,
-      '"JetBrains Mono", monospace',
-    );
-
-    // Rows
-    const rows: [string, string, string][] = [
-      ['Nom :', data.fullName, '#111827'],
-      ['Fonction :', data.functionTitle, '#1E293B'],
-      ['Établissement :', data.establishment, '#1E293B'],
-      ['DRENA :', displayDrena, '#0E7C3A'],
-    ];
-
-    rows.forEach(([label, val, color], idx) => {
-      const ry = 288 + idx * 43;
-      ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
-      ctx.fillStyle = '#DF5200';
-      ctx.fillText(label, 36, ry);
-      const labelW = ctx.measureText(label).width + 12;
-      ctx.fillStyle = color;
-      drawElasticText(
-        ctx,
-        val,
-        36 + labelW,
-        ry,
-        712 - labelW,
-        idx === 0 ? '700' : '600',
-        idx === 0 ? 26 : 25,
-        '"Plus Jakarta Sans", sans-serif',
-      );
-      if (idx < 3) {
-        ctx.strokeStyle = 'rgba(203,213,225,0.75)';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(36, ry + 12);
-        ctx.lineTo(745, ry + 12);
-        ctx.stroke();
-      }
-    });
-
-    // Bottom QR + Signature du Membre (left/center)
-    if (qrImg) {
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(36, 456, 118, 118);
-      ctx.strokeStyle = '#CBD5E1';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(36, 456, 118, 118);
-      ctx.drawImage(qrImg, 42, 462, 106, 106);
-    }
-
-    if (memberSigImg) {
-      ctx.save();
-      drawContainImage(ctx, memberSigImg, 188, 444, 240, 56);
-      ctx.restore();
-    }
-
-    ctx.fillStyle = '#111827';
-    ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('Signature du Membre', 186, 522);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.beginPath();
-    ctx.moveTo(186, 533);
-    ctx.lineTo(465, 533);
-    ctx.stroke();
-    ctx.fillStyle = '#475569';
-    ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('Titulaire', 186, 559);
-
-    // Signature SG seule sous la photo + Tampon sur la signature passant légèrement sur la bordure bas de la photo + Nom complet SG rapproché en bas
-    const stampCenterX = px + pw / 2;
-    const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
-    const stampCenterY = isWideStamp ? 444 : 450;
-    const stampSize = isWideStamp ? 122 : 114;
-    const sgDateBaselineY = isWideStamp ? 514 : 526;
-    const sgNameBaselineY = isWideStamp ? 540 : 552;
-
-    drawSgSignatureCanvas(ctx, stampCenterX - 102, 420, 204, 68);
-    drawOfficialStampCanvas(
-      ctx,
-      stampModel,
-      stampCenterX,
-      stampCenterY,
-      stampSize,
-      sgName,
-      data.stampConfig,
-    );
-
-    ctx.fillStyle = '#334155';
-    ctx.font = '600 18px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(`Le ${signatureDateFr}`, stampCenterX, sgDateBaselineY);
-    ctx.textAlign = 'left';
-
-    ctx.fillStyle = '#111827';
-    drawElasticText(
-      ctx,
-      sgName,
-      stampCenterX,
-      sgNameBaselineY,
-      224,
-      '700',
-      22,
-      '"Plus Jakarta Sans", sans-serif',
-      'center',
-    );
-
-    // Bottom Legal Strip
-    const botGrad = ctx.createLinearGradient(0, 0, CARD_W, 0);
-    botGrad.addColorStop(0, '#07632E');
-    botGrad.addColorStop(0.6, '#0E7C3A');
-    botGrad.addColorStop(1, '#DF5200');
-    ctx.fillStyle = botGrad;
-    ctx.fillRect(0, 584, CARD_W, 54);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'italic 600 24px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Toute falsification expose à des poursuites.', CARD_W / 2, 620);
-    ctx.textAlign = 'left';
-    return canvas;
-  }
-
-  // Modèle 1 Recto (Institutionnel avec toutes les informations complètes du Modèle 2)
   const displayDrena = data.section
     ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
     : data.region;
@@ -436,16 +220,16 @@ async function renderFrontCanvas(
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '800 45px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('SYNAPE-CI', 148, 66);
+  ctx.fillText(displayAcronym, 148, 66);
   ctx.fillStyle = '#CBD5E1';
   drawElasticText(
     ctx,
-    "Syndicat National du Personnel de l'Enseignement Privé",
+    displayUnionName,
     148,
     104,
     720,
     '500',
-    24,
+    23,
     '"Plus Jakarta Sans", sans-serif',
   );
 
@@ -515,39 +299,18 @@ async function renderFrontCanvas(
   }
   ctx.restore();
 
-  // Dark-to-Orange N° Ribbon
-  const ribGrad = ctx.createLinearGradient(0, 0, 745, 0);
-  ribGrad.addColorStop(0, '#111827');
-  ribGrad.addColorStop(0.62, '#DF5200');
-  ribGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = ribGrad;
-  ctx.fillRect(0, 204, 745, 46);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '700 27px "JetBrains Mono", monospace';
-  ctx.fillText('N° :', 36, 237);
-  const numLabelW = ctx.measureText('N° :').width + 12;
-  drawElasticText(
-    ctx,
-    isUnissued ? 'EN ATTENTE' : data.matricule,
-    36 + numLabelW,
-    237,
-    695 - numLabelW,
-    '700',
-    27,
-    '"JetBrains Mono", monospace',
-  );
-
-  // Info Rows
-  const rows: [string, string, string, string][] = [
-    ['Nom :', data.fullName, '#111827', '#111827'],
-    ['Fonction :', data.functionTitle, '#DF5200', '#1E293B'],
-    ['Établissement :', data.establishment, '#DF5200', '#1E293B'],
-    ['DRENA :', displayDrena, '#DF5200', '#0E7C3A'],
+  // 5 Info Rows (Nom & Prénoms séparés, aucun numéro membre sur le recto)
+  const rows: [string, string, string, string, boolean][] = [
+    ['Nom :', lastName, '#111827', '#111827', true],
+    ['Prénoms :', firstName, '#111827', '#1E293B', true],
+    ['Fonction :', data.functionTitle, '#DF5200', '#1E293B', false],
+    ['Établissement :', data.establishment, '#DF5200', '#1E293B', false],
+    ['DRENA :', displayDrena, '#DF5200', '#0E7C3A', false],
   ];
 
-  rows.forEach(([label, val, labelColor, valColor], idx) => {
-    const ry = 288 + idx * 43;
-    ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+  rows.forEach(([label, val, labelColor, valColor, isNameRow], idx) => {
+    const ry = 224 + idx * 43;
+    ctx.font = '700 25px "Plus Jakarta Sans", sans-serif';
     ctx.fillStyle = labelColor;
     ctx.fillText(label, 36, ry);
     const labelW = ctx.measureText(label).width + 12;
@@ -558,11 +321,11 @@ async function renderFrontCanvas(
       36 + labelW,
       ry,
       712 - labelW,
-      idx === 0 ? '700' : '600',
-      idx === 0 ? 26 : 25,
+      idx === 0 ? '800' : isNameRow ? '700' : '600',
+      idx === 0 ? 26 : 24,
       '"Plus Jakarta Sans", sans-serif',
     );
-    if (idx < 3) {
+    if (idx < rows.length - 1) {
       ctx.strokeStyle = 'rgba(203,213,225,0.75)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -600,7 +363,7 @@ async function renderFrontCanvas(
   ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
   ctx.fillText('Titulaire', 186, 559);
 
-  // Signature SG seule sous la photo + Tampon sur la signature passant légèrement sur la bordure bas de la photo + Nom complet SG rapproché en bas
+  // Signature SG seule sous la photo + Tampon + Date automatique au-dessus du nom du Secrétaire Général National
   const stampCenterX = px + pw / 2;
   const isWideStamp = stampModel === 'tampon_2' || stampModel === 'tampon_4';
   const stampCenterY = isWideStamp ? 444 : 450;
@@ -654,7 +417,6 @@ async function renderFrontCanvas(
 
 async function renderBackCanvas(
   data: CardPreviewData,
-  template: CardTemplateId,
   logoImg: HTMLImageElement | null,
 ): Promise<HTMLCanvasElement> {
   const canvas = document.createElement('canvas');
@@ -666,101 +428,23 @@ async function renderBackCanvas(
     data.cardStatus === 'revoquee' ||
     data.memberStatus === 'suspendu' ||
     data.memberStatus === 'radie';
+  const isUnissued = !data.matricule || data.cardStatus === 'non_emise';
+
+  const contactPhone = (data.contactPhone || '').trim() || SYNAPECI_INSTITUTIONAL_CONTACT.phone;
+  const contactEmail = (data.contactEmail || '').trim() || SYNAPECI_INSTITUTIONAL_CONTACT.email;
+  const contactWebsite =
+    (data.contactWebsite || '').trim() || SYNAPECI_INSTITUTIONAL_CONTACT.website;
+  const headquarters = (data.headquarters || '').trim() || 'Cocody, Abidjan';
+  const issuedAt = (data.issuedAt || '').trim() || '2026-01-15';
+  const expiresAt = (data.expiresAt || '').trim() || computeCardExpiryDate(issuedAt, 3);
+  const displayAcronym = (data.acronym || '').trim() || 'SYNAPE-CI';
+  const displayMatricule = isUnissued ? 'EN ATTENTE' : data.matricule;
 
   drawRoundedRectPath(ctx, 0, 0, CARD_W, CARD_H, 32);
   ctx.clip();
 
-  if (template === 'modele_2') {
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, CARD_W, CARD_H);
-
-    if (logoImg) {
-      ctx.save();
-      ctx.globalAlpha = 0.13;
-      drawCoverImage(ctx, logoImg, CARD_W / 2 - 170, CARD_H / 2 - 170, 340, 340);
-      ctx.restore();
-    }
-
-    const topGrad = ctx.createLinearGradient(0, 0, CARD_W, 0);
-    topGrad.addColorStop(0, '#07632E');
-    topGrad.addColorStop(0.58, '#0E7C3A');
-    topGrad.addColorStop(1, '#DF5200');
-    ctx.fillStyle = topGrad;
-    ctx.fillRect(0, 0, CARD_W, 84);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 31px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('DÉFENSE - DIGNITÉ - SOLIDARITÉ', CARD_W / 2, 53);
-    ctx.textAlign = 'left';
-
-    const bullets = [
-      'Assistance et Protection des membres.',
-      'Information et Représentation.',
-      'Soutien juridique en cas de besoin.',
-    ];
-    bullets.forEach((line, idx) => {
-      const by = 152 + idx * 48;
-      ctx.fillStyle = '#DF5200';
-      ctx.beginPath();
-      ctx.arc(64, by - 9, 9.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#1E293B';
-      ctx.font = 'italic 500 28px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(line, 94, by);
-    });
-
-    ctx.fillStyle = 'rgba(241,245,249,0.75)';
-    ctx.fillRect(0, 315, CARD_W, 215);
-    ctx.strokeStyle = 'rgba(203,213,225,0.85)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, 315);
-    ctx.lineTo(CARD_W, 315);
-    ctx.moveTo(0, 530);
-    ctx.lineTo(CARD_W, 530);
-    ctx.stroke();
-
-    const contacts = [
-      'Contact : 07 52 52 52 52',
-      'Email : contact@synape-ci.org',
-      'www.synape-ci.org',
-    ];
-    contacts.forEach((c, idx) => {
-      const cy = 376 + idx * 54;
-      ctx.fillStyle = '#0E7C3A';
-      ctx.beginPath();
-      ctx.arc(68, cy - 9, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#111827';
-      ctx.font = '600 27px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(c, 102, cy);
-    });
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = isRevoked ? '#DC2626' : '#0E7C3A';
-    ctx.font = '700 25px "JetBrains Mono", monospace';
-    ctx.fillText(isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE', 964, 410);
-    ctx.fillStyle = '#475569';
-    ctx.font = '500 23px "JetBrains Mono", monospace';
-    ctx.fillText(`Exp. ${data.expiresAt || '2029-01-15'}`, 964, 448);
-    ctx.textAlign = 'left';
-
-    const botGrad = ctx.createLinearGradient(0, 0, CARD_W, 0);
-    botGrad.addColorStop(0, '#D94E00');
-    botGrad.addColorStop(0.5, '#F97316');
-    botGrad.addColorStop(1, '#DF5200');
-    ctx.fillStyle = botGrad;
-    ctx.fillRect(0, 558, CARD_W, 80);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'italic 700 28px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(`Siège : ${data.headquarters || 'Cocody, Abidjan'}`, CARD_W / 2, 608);
-    ctx.textAlign = 'left';
-    return canvas;
-  }
-
-  // Modèle 1 Verso (Blanc Nuage + Bandes Noires Haut & Bas + Informations complètes Modèle 2)
-  const bgGrad = ctx.createLinearGradient(0, 84, CARD_W, 554);
+  // Modèle 1 Verso (Blanc Nuage + Bandes Noires Haut & Bas + N° Carte exclusif au verso + Contacts dynamiques)
+  const bgGrad = ctx.createLinearGradient(0, 74, CARD_W, 564);
   bgGrad.addColorStop(0, '#FFFFFF');
   bgGrad.addColorStop(0.5, '#F4F7FA');
   bgGrad.addColorStop(1, '#E8EEF5');
@@ -769,14 +453,14 @@ async function renderBackCanvas(
 
   // Top Black Security Strip
   ctx.fillStyle = '#0B0F17';
-  ctx.fillRect(0, 0, CARD_W, 84);
+  ctx.fillRect(0, 0, CARD_W, 74);
   ctx.fillStyle = '#0E7C3A';
-  ctx.fillRect(0, 79, CARD_W, 5);
+  ctx.fillRect(0, 69, CARD_W, 5);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 31px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('DÉFENSE - DIGNITÉ - SOLIDARITÉ', CARD_W / 2, 53);
+  ctx.fillText('DÉFENSE - DIGNITÉ - SOLIDARITÉ', CARD_W / 2, 47);
   ctx.textAlign = 'left';
 
   if (logoImg) {
@@ -786,6 +470,28 @@ async function renderBackCanvas(
     ctx.restore();
   }
 
+  // Exclusive Back Member Number Bar
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.94)';
+  ctx.fillRect(0, 74, CARD_W, 48);
+  ctx.fillStyle = 'rgba(223, 82, 0, 0.75)';
+  ctx.fillRect(0, 120, CARD_W, 2);
+
+  ctx.fillStyle = '#FB923C';
+  ctx.font = '700 24px "JetBrains Mono", monospace';
+  ctx.fillText('N° CARTE :', 38, 106);
+  const numLabelW = ctx.measureText('N° CARTE :').width + 16;
+  ctx.fillStyle = '#FFFFFF';
+  drawElasticText(
+    ctx,
+    displayMatricule,
+    38 + numLabelW,
+    106,
+    935 - numLabelW,
+    '700',
+    25,
+    '"JetBrains Mono", monospace',
+  );
+
   // Bulleted Syndical Commitments
   const bullets = [
     'Assistance et Protection des membres.',
@@ -793,77 +499,85 @@ async function renderBackCanvas(
     'Soutien juridique en cas de besoin.',
   ];
   bullets.forEach((line, idx) => {
-    const by = 152 + idx * 48;
+    const by = 172 + idx * 43;
     ctx.fillStyle = '#DF5200';
     ctx.beginPath();
-    ctx.arc(64, by - 9, 9.5, 0, Math.PI * 2);
+    ctx.arc(64, by - 9, 9, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#1E293B';
-    ctx.font = 'italic 500 28px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(line, 94, by);
+    ctx.font = 'italic 500 26px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(line, 92, by);
   });
 
-  // Middle Contact Band + Validity Status
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  ctx.fillRect(0, 315, CARD_W, 215);
+  // Middle Dynamic Contact Band + Validity Status
+  ctx.fillStyle = 'rgba(255,255,255,0.65)';
+  ctx.fillRect(0, 294, CARD_W, 240);
   ctx.strokeStyle = 'rgba(203,213,225,0.85)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(0, 315);
-  ctx.lineTo(CARD_W, 315);
-  ctx.moveTo(0, 530);
-  ctx.lineTo(CARD_W, 530);
+  ctx.moveTo(0, 294);
+  ctx.lineTo(CARD_W, 294);
+  ctx.moveTo(0, 534);
+  ctx.lineTo(CARD_W, 534);
   ctx.stroke();
 
   const contacts = [
-    'Contact : 07 52 52 52 52',
-    'Email : contact@synape-ci.org',
-    'www.synape-ci.org',
+    `Contact : ${contactPhone}`,
+    `Email : ${contactEmail}`,
+    contactWebsite,
   ];
   contacts.forEach((c, idx) => {
-    const cy = 376 + idx * 54;
+    const cy = 354 + idx * 54;
     ctx.fillStyle = '#0E7C3A';
     ctx.beginPath();
-    ctx.arc(68, cy - 9, 16, 0, Math.PI * 2);
+    ctx.arc(66, cy - 9, 15, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#111827';
-    ctx.font = '600 27px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(c, 102, cy);
+    drawElasticText(
+      ctx,
+      c,
+      98,
+      cy,
+      580,
+      '600',
+      25,
+      '"Plus Jakarta Sans", sans-serif',
+    );
   });
 
   ctx.textAlign = 'right';
   ctx.fillStyle = isRevoked ? '#DC2626' : '#0E7C3A';
-  ctx.font = '700 25px "JetBrains Mono", monospace';
-  ctx.fillText(isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE', 964, 384);
+  ctx.font = '700 24px "JetBrains Mono", monospace';
+  ctx.fillText(isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE', 964, 366);
   ctx.fillStyle = '#475569';
-  ctx.font = '500 23px "JetBrains Mono", monospace';
-  ctx.fillText(`Dél. ${data.issuedAt || '2026-01-15'}`, 964, 424);
+  ctx.font = '500 22px "JetBrains Mono", monospace';
+  ctx.fillText(`Dél. ${issuedAt}`, 964, 408);
   ctx.fillStyle = '#334155';
-  ctx.font = '600 23px "JetBrains Mono", monospace';
-  ctx.fillText(`Exp. ${data.expiresAt || '2029-01-15'}`, 964, 460);
+  ctx.font = '600 22px "JetBrains Mono", monospace';
+  ctx.fillText(`Exp. ${expiresAt}`, 964, 446);
   ctx.textAlign = 'left';
 
   // Bottom Black Security Strip
   ctx.fillStyle = '#0B0F17';
-  ctx.fillRect(0, 554, CARD_W, 84);
+  ctx.fillRect(0, 558, CARD_W, 80);
   ctx.fillStyle = '#DF5200';
-  ctx.fillRect(0, 554, CARD_W, 5);
+  ctx.fillRect(0, 558, CARD_W, 5);
 
   ctx.fillStyle = '#FFFFFF';
   drawElasticText(
     ctx,
-    `Siège : ${data.headquarters || 'Cocody, Abidjan'}`,
+    `Siège : ${headquarters}`,
     38,
-    607,
+    609,
     580,
     'italic 700',
-    26,
+    25,
     '"Plus Jakarta Sans", sans-serif',
   );
   ctx.textAlign = 'right';
   ctx.fillStyle = '#34D399';
-  ctx.font = '600 23px "JetBrains Mono", monospace';
-  ctx.fillText(data.qrToken || 'SYNAPE-CI', 972, 607);
+  ctx.font = '600 22px "JetBrains Mono", monospace';
+  ctx.fillText(data.qrToken || displayAcronym, 972, 609);
   ctx.textAlign = 'left';
 
   return canvas;
@@ -871,7 +585,7 @@ async function renderBackCanvas(
 
 export async function renderPrintableCardSheetCanvas(
   data: CardPreviewData,
-  template: CardTemplateId,
+  _template: CardTemplateId = 'modele_1',
 ): Promise<HTMLCanvasElement> {
   const qrPayload = data.qrToken || data.matricule || 'SYNAPE-CI-NON-EMISE';
   const qrUrl = await QRCode.toDataURL(qrPayload, {
@@ -888,8 +602,8 @@ export async function renderPrintableCardSheetCanvas(
   ]);
 
   const [frontCanvas, backCanvas] = await Promise.all([
-    renderFrontCanvas(data, template, logoImg, photoImg, qrImg, memberSigImg),
-    renderBackCanvas(data, template, logoImg),
+    renderFrontCanvas(data, logoImg, photoImg, qrImg, memberSigImg),
+    renderBackCanvas(data, logoImg),
   ]);
 
   const sheetW = 1400;
@@ -906,7 +620,7 @@ export async function renderPrintableCardSheetCanvas(
   ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(
-    `SYNAPE-CI DIGITAL · PLANCHE OFFICIELLE CR80 (${template === 'modele_1' ? 'MODÈLE 1' : 'MODÈLE 2'})`,
+    'SYNAPE-CI DIGITAL · PLANCHE OFFICIELLE CR80 (MODÈLE 1 INSTITUTIONNEL)',
     sheetW / 2,
     72,
   );
@@ -963,7 +677,7 @@ function triggerDownload(blob: Blob, fileName: string) {
 
 export async function downloadCardSheetPng(
   data: CardPreviewData,
-  template: CardTemplateId,
+  template: CardTemplateId = 'modele_1',
 ) {
   const canvas = await renderPrintableCardSheetCanvas(data, template);
   const blob = await new Promise<Blob>((resolve, reject) => {
@@ -1049,7 +763,7 @@ function buildSinglePageA4Pdf(jpegBytes: Uint8Array, imgW: number, imgH: number)
 
 export async function downloadCardSheetPdf(
   data: CardPreviewData,
-  template: CardTemplateId,
+  template: CardTemplateId = 'modele_1',
 ) {
   const canvas = await renderPrintableCardSheetCanvas(data, template);
   const jpegBlob = await new Promise<Blob>((resolve, reject) => {

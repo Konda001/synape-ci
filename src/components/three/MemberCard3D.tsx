@@ -5,22 +5,28 @@ import { OFFICIAL_LOGO_URL, SynapeciCrest } from '../ui/SynapeciCrest';
 import { ElasticCardText } from '../ui/ElasticCardText';
 import { OfficialStampSvg, SgSignatureSvg } from '../ui/OfficialStampSvg';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import { SYNAPECI_INSTITUTIONAL_CONTACT } from '../../data/unionContent';
 import {
   CardStatus,
+  CardTemplateId,
+  computeCardExpiryDate,
   MemberStatus,
   resolveCardSignatureDate,
   resolveSecretaryGeneralName,
   resolveStampConfig,
   resolveStampModel,
+  splitFullNameParts,
   StampCustomizationConfig,
   StampModelId,
 } from '../../types/synapeci';
 
-export type CardTemplateId = 'modele_1' | 'modele_2';
+export type { CardTemplateId };
 
 export interface CardPreviewData {
   matricule: string;
   fullName: string;
+  lastName?: string;
+  firstName?: string;
   region: string;
   section: string;
   establishment: string;
@@ -37,6 +43,11 @@ export interface CardPreviewData {
   stampModel?: StampModelId;
   stampConfig?: StampCustomizationConfig;
   headquarters?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  contactWebsite?: string;
+  unionName?: string;
+  acronym?: string;
 }
 
 interface MemberCard3DProps {
@@ -50,17 +61,12 @@ interface MemberCard3DProps {
 const CARD_TEMPLATE_STORAGE_KEY = 'synapeci_default_card_template';
 
 export function getSavedCardTemplate(): CardTemplateId {
-  try {
-    const val = window.localStorage.getItem(CARD_TEMPLATE_STORAGE_KEY);
-    return val === 'modele_2' ? 'modele_2' : 'modele_1';
-  } catch {
-    return 'modele_1';
-  }
+  return 'modele_1';
 }
 
-export function saveCardTemplate(template: CardTemplateId) {
+export function saveCardTemplate(_template: CardTemplateId) {
   try {
-    window.localStorage.setItem(CARD_TEMPLATE_STORAGE_KEY, template);
+    window.localStorage.setItem(CARD_TEMPLATE_STORAGE_KEY, 'modele_1');
   } catch {
     // ignore storage errors
   }
@@ -71,15 +77,13 @@ interface CardFaceProps {
   qrDataUrl: string;
   isRevoked: boolean;
   isUnissued: boolean;
-  template: CardTemplateId;
+  template?: CardTemplateId;
 }
 
 export const CardFrontFace: React.FC<CardFaceProps> = ({
   data,
   isRevoked,
-  isUnissued,
   qrDataUrl,
-  template,
 }) => {
   const sgName = resolveSecretaryGeneralName(data.secretaryGeneral);
   const stampModel = resolveStampModel(data.stampModel);
@@ -93,199 +97,15 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
     ? 'h-[29px] sm:h-[33px]'
     : 'h-[35px] sm:h-[41px]';
 
-  if (template === 'modele_2') {
-    const displayDrena = data.section
-      ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
-      : data.region;
-
-    return (
-      <div className="w-full h-full bg-white flex flex-col justify-between relative overflow-hidden select-none">
-        {/* Top Emerald Banner */}
-        <div className="relative z-10 bg-gradient-to-r from-[#065F2C] via-[#0E7C3A] to-[#0A6C32] text-white px-3.5 pt-2 pb-1.5 flex items-center gap-2.5 border-b border-white/30">
-          <SynapeciCrest className="w-10 h-10 shrink-0 border-white/70" />
-          <div className="min-w-0 flex-1">
-            <div className="text-lg font-extrabold tracking-wide leading-none">
-              SYNAPE-CI
-            </div>
-            <div className="flex min-w-0 mt-0.5 text-[10.5px] font-medium text-emerald-50/95 leading-tight">
-              <ElasticCardText text="Syndicat National du Personnel de l'Enseignement Privé" />
-            </div>
-          </div>
-        </div>
-
-        {/* Sub-header CARTE DE MEMBRE + Overlapping Right Portrait */}
-        <div className="relative z-10 flex-1 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-slate-50/40 via-transparent to-slate-100/40">
-          {/* Centered Official SYNAPE-CI Logo Watermark in Background */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 flex items-center justify-center z-0 pt-4"
-          >
-            <img
-              src={OFFICIAL_LOGO_URL}
-              alt=""
-              referrerPolicy="no-referrer"
-              className="w-36 h-36 rounded-full object-contain opacity-[0.17] mix-blend-multiply select-none"
-            />
-          </div>
-
-          {/* CARTE DE MEMBRE strip */}
-          <div className="relative z-10 bg-[#0B6E34] text-white px-4 py-1 pr-[106px] border-b-2 border-[#DF5200]">
-            <span className="text-xs font-extrabold tracking-wider">
-              CARTE DE MEMBRE
-            </span>
-          </div>
-
-          {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name + Auto Date */}
-          <div className="absolute right-2.5 top-1 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
-            <div className="w-[80px] h-[84px] sm:w-[88px] sm:h-[94px] rounded bg-white p-1 border border-slate-200 shadow-md relative z-10 shrink-0">
-              <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
-                {data.photoUrl ? (
-                  <img
-                    src={resolveAssetUrl(data.photoUrl)}
-                    alt={data.fullName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-[10px] text-slate-400">
-                    Photo
-                  </div>
-                )}
-                {isRevoked && (
-                  <div className="absolute inset-0 bg-red-900/75 flex items-center justify-center">
-                    <span className="text-[9px] font-bold text-white -rotate-12 border border-white px-1">
-                      RÉVOQUÉE
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Signature seule sous le tampon + Tampon chevauchant légèrement la bordure bas de la photo */}
-            <div className={`relative w-full ${sigZoneClass} flex items-center justify-center shrink-0`}>
-              <div className="w-[84px] sm:w-[92px] h-[27px] sm:h-[31px] pointer-events-none relative z-10">
-                <SgSignatureSvg name={sgName} className="w-full h-full" />
-              </div>
-              <div className="pointer-events-none absolute -top-[10px] sm:-top-[11px] left-1/2 -translate-x-1/2 z-20">
-                <div
-                  style={{
-                    transform: `rotate(${stampCfg.rotationDeg}deg)`,
-                    opacity: stampCfg.opacity,
-                  }}
-                >
-                  <OfficialStampSvg
-                    model={stampModel}
-                    secretaryName={sgName}
-                    config={stampCfg}
-                    className={stampBoxClass}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Date de signature automatique au-dessus du nom du Secrétaire Général National */}
-            <div className="w-[94px] sm:w-[100px] mt-[1px] flex flex-col items-center relative z-20">
-              <div className="text-[7px] sm:text-[7.5px] font-semibold font-mono-tabular text-slate-700 leading-none tracking-tight whitespace-nowrap">
-                Le {signatureDateFr}
-              </div>
-              <div className="mt-[2px] w-full text-[8.5px] sm:text-[9.5px] font-bold text-[#111827] leading-none flex justify-center">
-                <ElasticCardText align="center" text={sgName} />
-              </div>
-            </div>
-          </div>
-
-          {/* Middle Body Rows */}
-          <div className="relative z-10 pr-[104px] pt-1 pb-0.5 space-y-1">
-            {/* Orange-to-transparent N° Ribbon */}
-            <div
-              className="px-3.5 py-0.5 text-[11.5px] font-bold text-white flex items-baseline gap-1"
-              style={{
-                background:
-                  'linear-gradient(90deg, #DF5200 0%, #EA6A15 62%, rgba(255,255,255,0) 100%)',
-              }}
-            >
-              <span className="font-mono-tabular shrink-0">N° :</span>
-              <ElasticCardText
-                text={isUnissued ? 'EN ATTENTE' : data.matricule}
-                className="font-mono-tabular"
-              />
-            </div>
-
-            <div className="px-3.5 space-y-[3px] text-[11.5px] sm:text-[12px] leading-tight">
-              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
-                <span className="font-bold text-[#DF5200] shrink-0">Nom :</span>
-                <ElasticCardText text={data.fullName} className="font-bold text-[#111827]" />
-              </div>
-              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
-                <span className="font-bold text-[#DF5200] shrink-0">Fonction :</span>
-                <ElasticCardText
-                  text={data.functionTitle}
-                  className="font-semibold text-slate-800"
-                />
-              </div>
-              <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
-                <span className="font-bold text-[#DF5200] shrink-0">Établissement :</span>
-                <ElasticCardText
-                  text={data.establishment}
-                  className="font-medium text-slate-800"
-                />
-              </div>
-              <div className="flex items-baseline gap-1 min-w-0">
-                <span className="font-bold text-[#DF5200] shrink-0">DRENA :</span>
-                <ElasticCardText text={displayDrena} className="font-semibold text-[#0E7C3A]" />
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom QR + Signature du Membre */}
-          <div className="relative z-10 px-3.5 pr-[104px] pb-1 flex items-end justify-between gap-2">
-            <div className="flex items-end gap-3">
-              <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1">
-                {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt={`QR ${data.matricule}`}
-                    className="w-12 h-12 block"
-                  />
-                ) : (
-                  <div className="w-12 h-12 bg-slate-100 flex items-center justify-center text-[9px] text-slate-500">
-                    QR
-                  </div>
-                )}
-              </div>
-
-              <div className="pb-0.5 text-left relative">
-                {data.memberSignatureUrl && (
-                  <img
-                    src={resolveAssetUrl(data.memberSignatureUrl)}
-                    alt="Signature du membre"
-                    referrerPolicy="no-referrer"
-                    className="h-[24px] max-w-[125px] object-contain object-left -mb-0.5 mix-blend-multiply pointer-events-none select-none"
-                  />
-                )}
-                <div className="text-[10.5px] sm:text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 whitespace-nowrap">
-                  Signature du Membre
-                </div>
-                <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom Green-to-Orange Legal Strip */}
-        <div
-          className="relative z-10 px-4 py-1 text-center text-[10.5px] italic font-medium text-white"
-          style={{
-            background: 'linear-gradient(90deg, #07632E 0%, #0E7C3A 60%, #DF5200 100%)',
-          }}
-        >
-          Toute falsification expose à des poursuites.
-        </div>
-      </div>
-    );
-  }
-
-  // Modèle 1 — Institutionnel 3D (avec toutes les informations complètes du Modèle 2)
+  const displayAcronym = (data.acronym || '').trim() || 'SYNAPE-CI';
+  const displayUnionName =
+    (data.unionName || '').trim() ||
+    "Syndicat National des Acteurs du Privé de l'Éducation de Côte d'Ivoire";
+  const { lastName, firstName } = splitFullNameParts(
+    data.fullName,
+    data.lastName,
+    data.firstName,
+  );
   const displayDrena = data.section
     ? `${data.region.replace(/^District Autonome d'|^Région du |^Région de la |^Région des |^Région de /i, '')} (${data.section.replace(/^Section /i, '')})`
     : data.region;
@@ -298,10 +118,10 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           <SynapeciCrest className="w-9 h-9 shrink-0 border-white/60" />
           <div className="min-w-0 flex-1">
             <div className="text-lg font-extrabold tracking-wide leading-none">
-              SYNAPE-CI
+              {displayAcronym}
             </div>
-            <div className="flex min-w-0 mt-0.5 text-[10.5px] font-medium text-slate-300 leading-tight">
-              <ElasticCardText text="Syndicat National du Personnel de l'Enseignement Privé" />
+            <div className="flex min-w-0 mt-0.5 text-[10px] font-medium text-slate-300 leading-tight">
+              <ElasticCardText text={displayUnionName} />
             </div>
           </div>
         </div>
@@ -312,7 +132,7 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
         </div>
       </div>
 
-      {/* Body with Centered Watermark, Overlapping Right Portrait & Complete Info */}
+      {/* Body with Centered Watermark, Overlapping Right Portrait & Separate Nom / Prénoms Lines (No N° on front) */}
       <div className="relative z-10 flex-1 flex flex-col justify-between overflow-hidden bg-gradient-to-b from-slate-50/50 via-white to-slate-100/40">
         {/* Centered Official SYNAPE-CI Logo Watermark */}
         <div
@@ -334,7 +154,7 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </span>
         </div>
 
-        {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + SG Name + Auto Date */}
+        {/* Right Column: Portrait + Signature SG (alone under stamp) + Stamp overlapping bottom border + Auto Date above SG Name */}
         <div className="absolute right-2.5 top-1 w-[86px] sm:w-[92px] flex flex-col items-center z-20">
           <div className="w-[80px] h-[84px] sm:w-[88px] sm:h-[94px] rounded bg-white p-1 border border-slate-300 shadow-md relative z-10 shrink-0">
             <div className="w-full h-full rounded-xs overflow-hidden bg-slate-100 relative">
@@ -393,36 +213,25 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
           </div>
         </div>
 
-        {/* Middle Info Rows */}
-        <div className="relative z-10 pr-[104px] pt-1 pb-0.5 space-y-1">
-          {/* N° Ribbon */}
-          <div
-            className="px-3.5 py-0.5 text-[11.5px] font-bold text-white flex items-baseline gap-1"
-            style={{
-              background:
-                'linear-gradient(90deg, #111827 0%, #DF5200 62%, rgba(255,255,255,0) 100%)',
-            }}
-          >
-            <span className="font-mono-tabular shrink-0">N° :</span>
-            <ElasticCardText
-              text={isUnissued ? 'EN ATTENTE' : data.matricule}
-              className="font-mono-tabular"
-            />
-          </div>
-
-          <div className="px-3.5 space-y-[3px] text-[11.5px] sm:text-[12px] leading-tight">
-            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
+        {/* Middle Info Rows — Nom & Prénoms sur lignes distinctes, sans numéro membre sur le recto */}
+        <div className="relative z-10 pr-[104px] pt-1.5 pb-0.5">
+          <div className="px-3.5 space-y-[3.5px] text-[11px] sm:text-[11.5px] leading-tight">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/75 pb-[2px] min-w-0">
               <span className="font-bold text-[#111827] shrink-0">Nom :</span>
-              <ElasticCardText text={data.fullName} className="font-bold text-[#111827]" />
+              <ElasticCardText text={lastName} className="font-extrabold text-[#111827]" />
             </div>
-            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/75 pb-[2px] min-w-0">
+              <span className="font-bold text-[#111827] shrink-0">Prénoms :</span>
+              <ElasticCardText text={firstName} className="font-bold text-slate-800" />
+            </div>
+            <div className="flex items-baseline gap-1 border-b border-slate-200/75 pb-[2px] min-w-0">
               <span className="font-bold text-[#DF5200] shrink-0">Fonction :</span>
               <ElasticCardText
                 text={data.functionTitle}
                 className="font-semibold text-slate-800"
               />
             </div>
-            <div className="flex items-baseline gap-1 border-b border-slate-200/70 pb-0.5 min-w-0">
+            <div className="flex items-baseline gap-1 border-b border-slate-200/75 pb-[2px] min-w-0">
               <span className="font-bold text-[#DF5200] shrink-0">Établissement :</span>
               <ElasticCardText
                 text={data.establishment}
@@ -439,15 +248,15 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
         {/* Bottom QR + Signature du Membre */}
         <div className="relative z-10 px-3.5 pr-[104px] pb-1 flex items-end justify-between gap-2">
           <div className="flex items-end gap-3">
-            <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-1">
+            <div className="bg-white p-0.5 rounded border border-slate-200 shadow-xs shrink-0 -mb-0.5">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
                   alt={`QR ${data.matricule}`}
-                  className="w-12 h-12 block"
+                  className="w-11 h-11 sm:w-12 sm:h-12 block"
                 />
               ) : (
-                <div className="w-12 h-12 bg-slate-100 flex items-center justify-center text-[9px] text-slate-500">
+                <div className="w-11 h-11 sm:w-12 sm:h-12 bg-slate-100 flex items-center justify-center text-[9px] text-slate-500">
                   QR
                 </div>
               )}
@@ -459,13 +268,13 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
                   src={resolveAssetUrl(data.memberSignatureUrl)}
                   alt="Signature du membre"
                   referrerPolicy="no-referrer"
-                  className="h-[24px] max-w-[125px] object-contain object-left -mb-0.5 mix-blend-multiply pointer-events-none select-none"
+                  className="h-[22px] max-w-[125px] object-contain object-left -mb-0.5 mix-blend-multiply pointer-events-none select-none"
                 />
               )}
               <div className="text-[10.5px] sm:text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 whitespace-nowrap">
                 Signature du Membre
               </div>
-              <div className="text-[9.5px] text-slate-600 mt-0.5">Titulaire</div>
+              <div className="text-[9px] text-slate-600 mt-0.5">Titulaire</div>
             </div>
           </div>
         </div>
@@ -481,107 +290,24 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
 
 export const CardBackFace: React.FC<CardFaceProps> = ({
   data,
-  qrDataUrl,
   isRevoked,
-  template,
+  isUnissued,
 }) => {
-  if (template === 'modele_2') {
-    return (
-      <div className="relative w-full h-full bg-white text-[#111827] flex flex-col justify-between overflow-hidden select-none">
-        {/* Centered Official SYNAPE-CI Logo Watermark in Background */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center z-0"
-        >
-          <img
-            src={OFFICIAL_LOGO_URL}
-            alt=""
-            referrerPolicy="no-referrer"
-            className="w-36 h-36 rounded-full object-contain opacity-[0.13] mix-blend-multiply select-none"
-          />
-        </div>
+  const contactPhone = (data.contactPhone || '').trim() || SYNAPECI_INSTITUTIONAL_CONTACT.phone;
+  const contactEmail = (data.contactEmail || '').trim() || SYNAPECI_INSTITUTIONAL_CONTACT.email;
+  const contactWebsite =
+    (data.contactWebsite || '').trim() || SYNAPECI_INSTITUTIONAL_CONTACT.website;
+  const headquarters = (data.headquarters || '').trim() || 'Cocody, Abidjan';
+  const issuedAt = (data.issuedAt || '').trim() || '2026-01-15';
+  const expiresAt = (data.expiresAt || '').trim() || computeCardExpiryDate(issuedAt, 3);
+  const displayMatricule = isUnissued ? 'EN ATTENTE' : data.matricule;
+  const displayAcronym = (data.acronym || '').trim() || 'SYNAPE-CI';
 
-        {/* Top Green-to-Orange Motto Banner */}
-        <div
-          className="relative z-10 px-4 py-2 text-center text-white font-extrabold text-[13px] tracking-wider"
-          style={{
-            background: 'linear-gradient(90deg, #07632E 0%, #0E7C3A 58%, #DF5200 100%)',
-          }}
-        >
-          DÉFENSE - DIGNITÉ - SOLIDARITÉ
-        </div>
-
-        {/* Bulleted Syndical Commitments */}
-        <div className="relative z-10 px-5 py-2 space-y-1.5 text-[12px] sm:text-[12.5px] italic font-medium text-slate-800">
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
-            <span>Assistance et Protection des membres.</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
-            <span>Information et Représentation.</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
-            <span>Soutien juridique en cas de besoin.</span>
-          </div>
-        </div>
-
-        {/* Middle Contact Band + Authenticity Status */}
-        <div className="relative z-10 px-5 py-2 bg-slate-100/60 border-y border-slate-200/70 flex items-center justify-between gap-2">
-          <div className="space-y-1.5 text-[11.5px] sm:text-[12px] font-semibold text-[#111827]">
-            <div className="flex items-center gap-2">
-              <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
-                <Phone className="w-2.5 h-2.5" />
-              </span>
-              <span className="font-mono-tabular">Contact : 07 52 52 52 52</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
-                <Mail className="w-2.5 h-2.5" />
-              </span>
-              <span>Email : contact@synape-ci.org</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
-                <Globe className="w-2.5 h-2.5" />
-              </span>
-              <span>www.synape-ci.org</span>
-            </div>
-          </div>
-
-          <div className="text-right text-[10.5px] space-y-0.5 shrink-0">
-            <div className={`font-mono font-bold ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
-              {isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE'}
-            </div>
-            <div className="font-mono-tabular text-slate-600">
-              Exp. {data.expiresAt || '2029-01-15'}
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom Solid Orange Headquarters Strip */}
-        <div
-          className="relative z-10 px-4 py-1.5 text-center text-white text-[12.5px] font-bold italic flex items-center justify-center"
-          style={{
-            background: 'linear-gradient(90deg, #D94E00 0%, #F97316 50%, #DF5200 100%)',
-          }}
-        >
-          <ElasticCardText
-            align="center"
-            text={`Siège : ${data.headquarters || 'Cocody, Abidjan'}`}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  // Modèle 1 — Verso (Blanc Nuage + Bandes Noires Haut & Bas + Informations complètes Modèle 2)
   return (
     <div className="relative w-full h-full bg-[#F3F6F9] text-[#111827] flex flex-col justify-between overflow-hidden select-none">
       {/* Top Black Security Strip */}
-      <div className="relative z-10 h-8 bg-[#0B0F17] border-b-2 border-[#0E7C3A] flex items-center justify-center px-4 shrink-0">
-        <span className="text-[13px] font-extrabold tracking-wider text-white">
+      <div className="relative z-10 h-7 bg-[#0B0F17] border-b-2 border-[#0E7C3A] flex items-center justify-center px-4 shrink-0">
+        <span className="text-[12.5px] font-extrabold tracking-wider text-white">
           DÉFENSE - DIGNITÉ - SOLIDARITÉ
         </span>
       </div>
@@ -601,8 +327,19 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
           />
         </div>
 
+        {/* Numéro de carte membre (exclusivement au verso) */}
+        <div className="relative z-10 px-4 py-1 bg-[#111827]/95 text-white border-b border-[#DF5200]/70 flex items-center gap-2">
+          <span className="text-[10.5px] font-bold font-mono-tabular text-[#FB923C] shrink-0">
+            N° CARTE :
+          </span>
+          <ElasticCardText
+            text={displayMatricule}
+            className="text-[11px] font-bold font-mono-tabular text-white tracking-wide"
+          />
+        </div>
+
         {/* Bulleted Syndical Commitments */}
-        <div className="relative z-10 px-5 pt-2.5 pb-1.5 space-y-1.5 text-[12px] sm:text-[12.5px] italic font-medium text-slate-800">
+        <div className="relative z-10 px-5 pt-1.5 pb-1 space-y-1 text-[11px] sm:text-[11.5px] italic font-medium text-slate-800">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#DF5200] shrink-0" />
             <span>Assistance et Protection des membres.</span>
@@ -617,51 +354,54 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
           </div>
         </div>
 
-        {/* Middle Contact Band + Validity Status */}
-        <div className="relative z-10 px-5 py-2 bg-white/55 border-y border-slate-200/80 flex items-center justify-between gap-2">
-          <div className="space-y-1.5 text-[11.5px] sm:text-[12px] font-semibold text-[#111827]">
-            <div className="flex items-center gap-2">
+        {/* Middle Dynamic Contact Band + Validity Status */}
+        <div className="relative z-10 px-5 py-1.5 bg-white/65 border-y border-slate-200/80 flex items-center justify-between gap-2">
+          <div className="space-y-1 text-[10.5px] sm:text-[11px] font-semibold text-[#111827] min-w-0 flex-1">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
                 <Phone className="w-2.5 h-2.5" />
               </span>
-              <span className="font-mono-tabular">Contact : 07 52 52 52 52</span>
+              <ElasticCardText
+                text={`Contact : ${contactPhone}`}
+                className="font-mono-tabular"
+              />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
                 <Mail className="w-2.5 h-2.5" />
               </span>
-              <span>Email : contact@synape-ci.org</span>
+              <ElasticCardText text={`Email : ${contactEmail}`} />
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span className="w-4 h-4 rounded-full bg-[#0E7C3A] text-white flex items-center justify-center shrink-0">
                 <Globe className="w-2.5 h-2.5" />
               </span>
-              <span>www.synape-ci.org</span>
+              <ElasticCardText text={contactWebsite} />
             </div>
           </div>
 
-          <div className="text-right text-[10px] space-y-0.5 shrink-0">
-            <div className={`font-mono font-bold text-[10.5px] ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
+          <div className="text-right text-[9.5px] space-y-0.5 shrink-0">
+            <div className={`font-mono font-bold text-[10px] ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
               {isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE'}
             </div>
             <div className="font-mono-tabular text-slate-600">
-              Dél. {data.issuedAt || '2026-01-15'}
+              Dél. {issuedAt}
             </div>
             <div className="font-mono-tabular text-slate-700 font-semibold">
-              Exp. {data.expiresAt || '2029-01-15'}
+              Exp. {expiresAt}
             </div>
           </div>
         </div>
       </div>
 
       {/* Bottom Black Security Strip */}
-      <div className="relative z-10 h-8 bg-[#0B0F17] border-t-2 border-[#DF5200] flex items-center justify-between gap-2 px-4 text-[11.5px] text-white shrink-0">
+      <div className="relative z-10 h-7 bg-[#0B0F17] border-t-2 border-[#DF5200] flex items-center justify-between gap-2 px-4 text-[11px] text-white shrink-0">
         <div className="flex items-baseline gap-1 flex-1 min-w-0 font-bold italic">
           <span className="shrink-0">Siège :</span>
-          <ElasticCardText text={data.headquarters || 'Cocody, Abidjan'} />
+          <ElasticCardText text={headquarters} />
         </div>
-        <span className="font-mono-tabular text-[10px] font-semibold text-emerald-400 shrink-0">
-          {data.qrToken || 'SYNAPE-CI'}
+        <span className="font-mono-tabular text-[9.5px] font-semibold text-emerald-400 shrink-0">
+          {data.qrToken || displayAcronym}
         </span>
       </div>
     </div>
@@ -670,8 +410,8 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
 
 export const MemberCardPrintSheet: React.FC<{
   data: CardPreviewData;
-  template: CardTemplateId;
-}> = ({ data, template }) => {
+  template?: CardTemplateId;
+}> = ({ data }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   useEffect(() => {
     const payload = data.qrToken || data.matricule || 'SYNAPE-CI-NON-EMISE';
@@ -693,7 +433,7 @@ export const MemberCardPrintSheet: React.FC<{
   return (
     <div className="hidden print-only-card-sheet">
       <div className="text-xs font-semibold text-slate-700 mb-2">
-        SYNAPE-CI DIGITAL · Planche d&apos;impression CR80 ({template === 'modele_1' ? 'Modèle 1 Institutionnel' : 'Modèle 2 Vert & Orange'})
+        SYNAPE-CI DIGITAL · Planche d&apos;impression CR80 (Modèle 1 Institutionnel)
       </div>
       <div className="w-[430px] aspect-[1.586/1] rounded-2xl overflow-hidden border border-slate-300 shadow-none">
         <CardFrontFace
@@ -701,7 +441,6 @@ export const MemberCardPrintSheet: React.FC<{
           qrDataUrl={qrDataUrl}
           isRevoked={isRevoked}
           isUnissued={isUnissued}
-          template={template}
         />
       </div>
       <div className="w-[430px] aspect-[1.586/1] rounded-2xl overflow-hidden border border-slate-300 shadow-none">
@@ -710,7 +449,6 @@ export const MemberCardPrintSheet: React.FC<{
           qrDataUrl={qrDataUrl}
           isRevoked={isRevoked}
           isUnissued={isUnissued}
-          template={template}
         />
       </div>
     </div>
@@ -720,22 +458,7 @@ export const MemberCardPrintSheet: React.FC<{
 export const MemberCard3D: React.FC<MemberCard3DProps> = ({
   data,
   interactive = true,
-  template: controlledTemplate,
-  onTemplateChange,
-  showTemplateSwitcher = true,
 }) => {
-  const [internalTemplate, setInternalTemplate] = useState<CardTemplateId>(getSavedCardTemplate);
-  const template = controlledTemplate ?? internalTemplate;
-
-  const setTemplate = (next: CardTemplateId) => {
-    if (onTemplateChange) {
-      onTemplateChange(next);
-    } else {
-      setInternalTemplate(next);
-    }
-    saveCardTemplate(next);
-  };
-
   const [flipped, setFlipped] = useState(false);
   const [exploded, setExploded] = useState(false);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
@@ -786,39 +509,7 @@ export const MemberCard3D: React.FC<MemberCard3DProps> = ({
 
   return (
     <div className="flex flex-col items-center gap-4 w-full">
-      {/* Template Preset Switcher (Modèle 1 vs Modèle 2) */}
-      {interactive && showTemplateSwitcher && (
-        <div
-          className="inline-flex items-center gap-1 p-1 bg-slate-100 border border-slate-200 rounded-lg"
-          role="group"
-          aria-label="Sélection du modèle prédéfini de carte"
-        >
-          <button
-            type="button"
-            onClick={() => setTemplate('modele_1')}
-            className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              template === 'modele_1'
-                ? 'bg-white text-[#111827] shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Modèle 1 · Institutionnel
-          </button>
-          <button
-            type="button"
-            onClick={() => setTemplate('modele_2')}
-            className={`px-3 py-1 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              template === 'modele_2'
-                ? 'bg-[#0E7C3A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Modèle 2 · Vert &amp; Orange
-          </button>
-        </div>
-      )}
-
-      {/* 3D Interactive Stage */}
+      {/* 3D Interactive Stage (Modèle 1 Institutionnel unique) */}
       <div
         ref={containerRef}
         onClick={handleCardTap}
@@ -883,7 +574,6 @@ export const MemberCard3D: React.FC<MemberCard3DProps> = ({
               qrDataUrl={qrDataUrl}
               isRevoked={isRevoked}
               isUnissued={isUnissued}
-              template={template}
             />
           </div>
 
@@ -911,7 +601,6 @@ export const MemberCard3D: React.FC<MemberCard3DProps> = ({
               qrDataUrl={qrDataUrl}
               isRevoked={isRevoked}
               isUnissued={isUnissued}
-              template={template}
             />
           </div>
         </div>

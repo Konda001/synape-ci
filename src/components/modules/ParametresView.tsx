@@ -392,6 +392,62 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         updatedBy: currentUser.uid,
         updatedAt: serverTimestamp(),
       });
+
+      if (source === 'national') {
+        const safePhone = (
+          contactPhone.trim().length >= 4
+            ? contactPhone.trim()
+            : DEFAULT_SITE_SHOWCASE_CONFIG.contactPhone
+        ).slice(0, 40);
+        const safeEmail = (
+          contactEmail.trim().length >= 3
+            ? contactEmail.trim()
+            : DEFAULT_SITE_SHOWCASE_CONFIG.contactEmail
+        ).slice(0, 160);
+        const safeWebsite = (
+          contactWebsite.trim().length >= 3
+            ? contactWebsite.trim()
+            : DEFAULT_SITE_SHOWCASE_CONFIG.contactWebsite
+        ).slice(0, 160);
+
+        batch.set(doc(db, 'site_config', 'showcase'), {
+          id: 'showcase',
+          heroTitle: (
+            heroTitle.trim().length >= 5
+              ? heroTitle.trim()
+              : DEFAULT_SITE_SHOWCASE_CONFIG.heroTitle
+          ).slice(0, 180),
+          heroSubtitle: (
+            heroSubtitle.trim().length >= 5
+              ? heroSubtitle.trim()
+              : DEFAULT_SITE_SHOWCASE_CONFIG.heroSubtitle
+          ).slice(0, 400),
+          heroBannerUrl: heroBannerUrl.trim().slice(0, 512),
+          heroBannerCaption: heroBannerCaption.trim().slice(0, 180),
+          galleryTitle: (
+            galleryTitle.trim().length >= 2
+              ? galleryTitle.trim()
+              : DEFAULT_SITE_SHOWCASE_CONFIG.galleryTitle
+          ).slice(0, 140),
+          gallerySubtitle: gallerySubtitle.trim().slice(0, 260),
+          galleryImage1Url: galleryImage1Url.trim().slice(0, 512),
+          galleryImage1Title: galleryImage1Title.trim().slice(0, 120),
+          galleryImage1Caption: galleryImage1Caption.trim().slice(0, 220),
+          galleryImage2Url: galleryImage2Url.trim().slice(0, 512),
+          galleryImage2Title: galleryImage2Title.trim().slice(0, 120),
+          galleryImage2Caption: galleryImage2Caption.trim().slice(0, 220),
+          galleryImage3Url: galleryImage3Url.trim().slice(0, 512),
+          galleryImage3Title: galleryImage3Title.trim().slice(0, 120),
+          galleryImage3Caption: galleryImage3Caption.trim().slice(0, 220),
+          announcementText: announcementText.trim().slice(0, 300),
+          contactPhone: safePhone,
+          contactEmail: safeEmail,
+          contactWebsite: safeWebsite,
+          updatedBy: currentUser.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
         action: source === 'tampons' ? 'PERSONNALISATION_TAMPON' : 'MISE_A_JOUR_PARAMETRES',
@@ -403,7 +459,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
                 0,
                 300,
               )
-            : `Configuration nationale mise à jour (SG: ${resolveSecretaryGeneralName(secretaryGeneral)}, Cachet: ${resolvedModel}, Cotisations: ${cotisationsEnabled ? 'activées' : 'désactivées'}).`.slice(
+            : `Configuration nationale mise à jour (SG: ${resolveSecretaryGeneralName(secretaryGeneral)}, Cachet: ${resolvedModel}, Contacts: ${contactPhone.trim()}, Cotisations: ${cotisationsEnabled ? 'activées' : 'désactivées'}).`.slice(
                 0,
                 300,
               ),
@@ -1736,7 +1792,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         </div>
       )}
 
-      {/* TAB 3: CONFIGURATION NATIONALE */}
+      {/* TAB 4: CONFIGURATION NATIONALE */}
       {activeSubTab === 'national' && (
         <form
           onSubmit={handleSaveNational}
@@ -1836,6 +1892,56 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
                 onChange={(e) => setAnnualDuesFcfa(e.target.value)}
                 className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg disabled:bg-slate-50"
               />
+            </div>
+
+            <div className="md:col-span-2 pt-3 border-t border-slate-100">
+              <div className="text-xs font-bold text-[#111827] mb-3">
+                Contacts officiels (affichés au verso de toutes les cartes, sur le site et dans le pied de page)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Téléphone officiel *
+                  </label>
+                  <input
+                    required
+                    minLength={4}
+                    maxLength={40}
+                    disabled={!hasFullSgAccess}
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Email officiel *
+                  </label>
+                  <input
+                    required
+                    type="email"
+                    maxLength={160}
+                    disabled={!hasFullSgAccess}
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Site web officiel *
+                  </label>
+                  <input
+                    required
+                    minLength={3}
+                    maxLength={160}
+                    disabled={!hasFullSgAccess}
+                    value={contactWebsite}
+                    onChange={(e) => setContactWebsite(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 

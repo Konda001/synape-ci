@@ -138,13 +138,13 @@ export const ENROLLMENT_STEPS = [
     step: '03',
     title: 'Attribution du matricule permanent',
     description:
-      'Le système génère un identifiant national unique (SYNAPE-CI-AAMMJJ-XXXXX-AAAA) et un jeton cryptographique QR.',
+      'Le système génère un identifiant national unique (SYNAPE-CI-AAMMJJ-AA-XXXXX) et un jeton cryptographique QR.',
   },
   {
     step: '04',
     title: 'Édition CR80 et contrôle terrain',
     description:
-      'La carte officielle (Modèle 1 ou Modèle 2) est imprimée et vérifiable instantanément par scan QR Code.',
+      'La carte officielle (Modèle 1 Institutionnel) est imprimée et vérifiable instantanément par scan QR Code.',
   },
 ];
 
@@ -202,7 +202,7 @@ export const PLATFORM_MODULES_OVERVIEW: {
     id: 'cartes',
     title: 'Cartes',
     subtitle: 'Création et impression',
-    purpose: 'Atelier 3D avec 2 modèles officiels recto-verso et impression CR80.',
+    purpose: 'Atelier 3D officiel recto-verso (Modèle 1 Institutionnel) et impression CR80.',
   },
   {
     id: 'verification',

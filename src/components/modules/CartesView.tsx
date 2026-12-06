@@ -23,9 +23,11 @@ import {
   CardRequest,
   CardRequestStatus,
   CardStatus,
+  computeCardExpiryDate,
   extractIsoDateFromFirestore,
   MemberDossier,
   PlatformSettings,
+  SiteShowcaseConfig,
   UserAccount,
 } from '../../types/synapeci';
 import {
@@ -34,8 +36,6 @@ import {
   CardTemplateId,
   MemberCard3D,
   MemberCardPrintSheet,
-  getSavedCardTemplate,
-  saveCardTemplate,
 } from '../three/MemberCard3D';
 import { CardStatusText } from '../ui/SynapeciCrest';
 
@@ -44,6 +44,7 @@ interface CartesViewProps {
   cardRequests: CardRequest[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  siteConfig: SiteShowcaseConfig | null;
   firebaseEmail?: string | null;
 }
 
@@ -52,6 +53,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
   cardRequests,
   currentUser,
   settings,
+  siteConfig,
   firebaseEmail,
 }) => {
   const allowRevoke = canRevokeCards(currentUser, firebaseEmail);
@@ -75,17 +77,12 @@ export const CartesView: React.FC<CartesViewProps> = ({
   const [leftTab, setLeftTab] = useState<'cards' | 'requests'>('cards');
   const [selectedId, setSelectedId] = useState<string>(validatedMembers[0]?.id || '');
   const [filterCard, setFilterCard] = useState<'TOUTES' | CardStatus>('TOUTES');
-  const [template, setTemplate] = useState<CardTemplateId>(getSavedCardTemplate);
+  const template: CardTemplateId = 'modele_1';
   const [busyId, setBusyId] = useState<string | null>(null);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   const [exporting, setExporting] = useState<'pdf' | 'png' | null>(null);
   const [printNotice, setPrintNotice] = useState<string | null>(null);
   const [modalQrUrl, setModalQrUrl] = useState('');
-
-  const handleTemplateChange = (next: CardTemplateId) => {
-    setTemplate(next);
-    saveCardTemplate(next);
-  };
 
   const activeList = useMemo(
     () =>
@@ -96,7 +93,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
   );
 
   const selectedMember =
-    validatedMembers.find((m) => m.id === selectedId) || activeList[0] || null;
+    activeList.find((m) => m.id === selectedId) || activeList[0] || null;
 
   const updateCardLifecycle = async (member: MemberDossier, nextCardStatus: CardStatus) => {
     if (!currentUser) return;
@@ -198,13 +195,13 @@ export const CartesView: React.FC<CartesViewProps> = ({
         if (mappedCardStatus) {
           batch.update(doc(db, 'members', linkedMember.id), {
             cardStatus: mappedCardStatus,
-            cardTemplate: req.cardTemplate,
+            cardTemplate: 'modele_1',
             updatedAt: serverTimestamp(),
           });
           if (linkedMember.qrToken) {
             batch.update(doc(db, 'card_verifications', linkedMember.qrToken), {
               cardStatus: mappedCardStatus,
-              cardTemplate: req.cardTemplate,
+              cardTemplate: 'modele_1',
               photoUrl: linkedMember.photoUrl,
               memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(
                 linkedMember.memberSignatureUrl,
@@ -233,6 +230,9 @@ export const CartesView: React.FC<CartesViewProps> = ({
       });
 
       await batch.commit();
+      if (nextStatus === 'en_production' && linkedMember) {
+        handleOpenPrintForMember(linkedMember);
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `card_requests/${req.id}`);
     } finally {
@@ -240,10 +240,16 @@ export const CartesView: React.FC<CartesViewProps> = ({
     }
   };
 
+  const issuedIsoForSelected = selectedMember
+    ? extractIsoDateFromFirestore(selectedMember.validatedAt || selectedMember.createdAt)
+    : undefined;
+
   const previewData = selectedMember
     ? {
         matricule: selectedMember.matricule,
         fullName: `${selectedMember.lastName} ${selectedMember.firstName}`,
+        lastName: selectedMember.lastName,
+        firstName: selectedMember.firstName,
         region: selectedMember.region,
         section: selectedMember.section,
         establishment: selectedMember.establishment,
@@ -253,13 +259,17 @@ export const CartesView: React.FC<CartesViewProps> = ({
         qrToken: selectedMember.qrToken,
         memberStatus: selectedMember.status,
         cardStatus: selectedMember.cardStatus,
-        issuedAt: extractIsoDateFromFirestore(
-          selectedMember.validatedAt || selectedMember.createdAt,
-        ),
+        issuedAt: issuedIsoForSelected,
+        expiresAt: computeCardExpiryDate(issuedIsoForSelected, settings?.cardValidityYears ?? 3),
         secretaryGeneral: settings?.secretaryGeneral,
         stampModel: settings?.stampModel,
         stampConfig: settings?.stampConfig,
         headquarters: settings?.headquarters,
+        contactPhone: siteConfig?.contactPhone,
+        contactEmail: siteConfig?.contactEmail,
+        contactWebsite: siteConfig?.contactWebsite,
+        unionName: settings?.unionName,
+        acronym: settings?.acronym,
       }
     : null;
 
@@ -279,6 +289,15 @@ export const CartesView: React.FC<CartesViewProps> = ({
   }, [previewData?.qrToken, previewData?.matricule]);
 
   const handleOpenPrintStudio = () => {
+    setPrintNotice(null);
+    setPrintModalOpen(true);
+  };
+
+  const handleOpenPrintForMember = (member: MemberDossier) => {
+    setSelectedId(member.id);
+    if (filterCard !== 'TOUTES' && member.cardStatus !== filterCard) {
+      setFilterCard('TOUTES');
+    }
     setPrintNotice(null);
     setPrintModalOpen(true);
   };
@@ -343,7 +362,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
             Cartes — Création et impression
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            Atelier 3D de production automatisée avec 2 modèles officiels recto-verso CR80
+            Atelier 3D de production automatisée CR80 (Modèle 1 Institutionnel)
           </p>
         </div>
 
@@ -403,20 +422,19 @@ export const CartesView: React.FC<CartesViewProps> = ({
                 </div>
               ) : (
                 activeList.map((m) => (
-                  <button
+                  <div
                     key={m.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(m.id);
-                      if (m.cardTemplate) {
-                        handleTemplateChange(m.cardTemplate);
-                      }
-                    }}
-                    className={`w-full text-left p-3.5 flex items-center justify-between gap-3 transition-colors ${
+                    className={`w-full p-3.5 flex items-center justify-between gap-2.5 transition-colors ${
                       selectedMember?.id === m.id ? 'bg-[#0E7C3A]/10' : 'hover:bg-slate-50'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(m.id);
+                      }}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
                       <img
                         src={resolveAssetUrl(m.photoUrl)}
                         alt={m.lastName}
@@ -427,18 +445,37 @@ export const CartesView: React.FC<CartesViewProps> = ({
                         <div className="text-sm font-semibold text-slate-900 truncate">
                           {m.lastName} {m.firstName}
                         </div>
-                        <div className="text-xs font-mono-tabular text-slate-500">
+                        <div className="text-xs font-mono-tabular text-slate-500 truncate">
                           {m.matricule}
-                          {m.cardTemplate && (
-                            <span className="ml-1.5 text-[10px] text-[#0E7C3A]">
-                              · {m.cardTemplate === 'modele_1' ? 'M1' : 'M2'}
-                            </span>
-                          )}
                         </div>
                       </div>
-                    </div>
-                    <CardStatusText status={m.cardStatus} />
-                  </button>
+                    </button>
+
+                    {m.cardStatus === 'a_produire' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPrintForMember(m)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#DF5200] hover:bg-[#C24600] rounded-lg shadow-xs shrink-0 transition-colors"
+                        title="Ouvrir l'imprimante CR80 pour cette carte à produire"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        À produire · Imprimer
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <CardStatusText status={m.cardStatus} />
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPrintForMember(m)}
+                          className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 rounded-lg transition-colors"
+                          title="Imprimer / Exporter cette carte (CR80)"
+                          aria-label={`Imprimer la carte de ${m.lastName} ${m.firstName}`}
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 ))
               )}
             </div>
@@ -450,7 +487,8 @@ export const CartesView: React.FC<CartesViewProps> = ({
                 </div>
               ) : (
                 scopedRequests.map((req) => {
-                  const hasValidatedMember = validatedMembers.some((m) => m.id === req.memberId);
+                  const linkedMember = validatedMembers.find((m) => m.id === req.memberId);
+                  const hasValidatedMember = Boolean(linkedMember);
                   return (
                     <div
                       key={req.id}
@@ -460,9 +498,11 @@ export const CartesView: React.FC<CartesViewProps> = ({
                         <button
                           type="button"
                           onClick={() => {
-                            if (hasValidatedMember) {
-                              setSelectedId(req.memberId);
-                              handleTemplateChange(req.cardTemplate);
+                            if (linkedMember) {
+                              setSelectedId(linkedMember.id);
+                              if (filterCard !== 'TOUTES' && linkedMember.cardStatus !== filterCard) {
+                                setFilterCard('TOUTES');
+                              }
                             }
                           }}
                           className="flex items-center gap-3 min-w-0 text-left"
@@ -483,19 +523,38 @@ export const CartesView: React.FC<CartesViewProps> = ({
                                 : req.requestType === 'renouvellement'
                                   ? 'Renouvellement'
                                   : 'Duplicata'}{' '}
-                              · {req.cardTemplate === 'modele_1' ? 'Modèle 1' : 'Modèle 2'} ·{' '}
-                              {req.matricule || 'Adhésion en attente'}
+                              · Modèle 1 Institutionnel · {req.matricule || 'Adhésion en attente'}
                             </div>
                           </div>
                         </button>
                         <span className="text-[11px] font-semibold text-[#0E7C3A] whitespace-nowrap">
-                          {req.status}
+                          {req.status === 'en_attente'
+                            ? 'En attente'
+                            : req.status === 'en_production'
+                              ? 'À produire'
+                              : req.status === 'prete'
+                                ? 'Prête'
+                                : req.status === 'remise'
+                                  ? 'Remise'
+                                  : 'Rejetée'}
                         </span>
                       </div>
 
                       {req.notes && <div className="text-[11px] text-slate-600">{req.notes}</div>}
 
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {linkedMember && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenPrintForMember(linkedMember)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-md"
+                          >
+                            <Printer className="w-3 h-3" />
+                            {req.status === 'en_production' || linkedMember.cardStatus === 'a_produire'
+                              ? 'À produire · Imprimer'
+                              : 'Imprimer (CR80)'}
+                          </button>
+                        )}
                         {hasValidatedMember && req.status === 'en_attente' && (
                           <button
                             type="button"
@@ -547,19 +606,29 @@ export const CartesView: React.FC<CartesViewProps> = ({
               <div className="no-print flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
                 <div>
                   <div className="text-xs text-slate-500">
-                    Atelier 3D · {template === 'modele_1' ? 'Modèle 1 Institutionnel' : 'Modèle 2 Vert & Orange'}
+                    Atelier 3D · Modèle 1 Institutionnel
                   </div>
                   <h2 className="text-lg font-bold text-slate-900">
                     {selectedMember.lastName} {selectedMember.firstName}
                   </h2>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenPrintStudio}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-lg shadow-xs"
+                  >
+                    <Printer className="w-4 h-4 text-[#F97316]" />
+                    {selectedMember.cardStatus === 'a_produire'
+                      ? 'À produire · Ouvrir imprimante (CR80)'
+                      : 'Imprimer / Exporter (CR80)'}
+                  </button>
                   {selectedMember.cardStatus === 'a_produire' && (
                     <button
                       type="button"
                       disabled={busyId === selectedMember.id}
                       onClick={() => updateCardLifecycle(selectedMember, 'produite')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#DF5200] hover:bg-[#C24600] rounded-lg"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#DF5200] hover:bg-[#C24600] rounded-lg"
                     >
                       <CreditCard className="w-3.5 h-3.5" />
                       Marquer comme produite
@@ -570,7 +639,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
                       type="button"
                       disabled={busyId === selectedMember.id}
                       onClick={() => updateCardLifecycle(selectedMember, 'distribuee')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-lg"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-lg"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Confirmer remise au membre
@@ -581,35 +650,59 @@ export const CartesView: React.FC<CartesViewProps> = ({
                       type="button"
                       disabled={busyId === selectedMember.id}
                       onClick={() => updateCardLifecycle(selectedMember, 'revoquee')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg"
                     >
                       <ShieldOff className="w-3.5 h-3.5" />
                       Révoquer
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={handleOpenPrintStudio}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-lg"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    Imprimer (CR80)
-                  </button>
                 </div>
               </div>
 
               <div className="no-print py-2 flex justify-center">
-                <MemberCard3D
-                  data={previewData}
-                  template={template}
-                  onTemplateChange={handleTemplateChange}
-                />
+                <MemberCard3D data={previewData} />
+              </div>
+
+              {/* Direct Print & CR80 Export Bar always visible under the card */}
+              <div className="no-print bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="text-xs font-semibold text-slate-700 flex items-center gap-2">
+                  <Printer className="w-4 h-4 text-[#DF5200]" />
+                  <span>Impression &amp; export direct CR80 (85,6 × 53,98 mm)</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={exporting !== null}
+                    onClick={handleDownloadPng}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-60 rounded-lg"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#DF5200]" />
+                    {exporting === 'png' ? 'PNG...' : 'PNG 300 DPI'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exporting !== null}
+                    onClick={handleDownloadPdf}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    {exporting === 'pdf' ? 'PDF...' : 'PDF CR80'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenPrintStudio}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-lg"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Imprimer
+                  </button>
+                </div>
               </div>
 
               <MemberCardPrintSheet data={previewData} template={template} />
 
               <div className="no-print text-xs text-slate-500 text-center">
-                Astuce 3D : choisissez entre le Modèle 1 et le Modèle 2, cliquez/touchez la carte pour basculer Recto / Verso, ou inspectez les 3 couches de sécurité PVC.
+                Astuce 3D : cliquez/touchez la carte pour basculer Recto / Verso, ou inspectez les 3 couches de sécurité PVC.
               </div>
             </>
           ) : (
@@ -689,12 +782,22 @@ export const CartesView: React.FC<CartesViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
                 <div className="text-xs text-slate-500">
                   Modèle actif :{' '}
-                  <strong className="text-slate-800">
-                    {template === 'modele_1' ? 'Modèle 1 · Institutionnel' : 'Modèle 2 · Vert & Orange'}
-                  </strong>
+                  <strong className="text-slate-800">Modèle 1 · Institutionnel</strong>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
+                  {selectedMember.cardStatus === 'a_produire' && (
+                    <button
+                      type="button"
+                      disabled={busyId === selectedMember.id}
+                      onClick={() => updateCardLifecycle(selectedMember, 'produite')}
+                      className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#DF5200] hover:bg-[#C24600] disabled:opacity-60 rounded-lg"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      Marquer comme produite
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     disabled={exporting !== null}

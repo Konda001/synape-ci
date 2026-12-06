@@ -1,8 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Eye, RefreshCw, Search, ShieldAlert, UserCheck, UserX, X } from 'lucide-react';
+import {
+  Download,
+  Eye,
+  FileText,
+  Printer,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  UserCheck,
+  UserX,
+  X,
+} from 'lucide-react';
 import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
+import { downloadCardSheetPdf, downloadCardSheetPng } from '../../lib/cardPrintExport';
 import { sanitizeOptionalSignatureUrlForFirestore } from '../../lib/memberFirebaseHelpers';
 import {
   canChangeMemberStatus,
@@ -12,6 +24,7 @@ import {
 } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
+  computeCardExpiryDate,
   computeTeachingSeniorityLabel,
   convertMatriculeWithTeachingYear,
   extractIsoDateFromFirestore,
@@ -21,6 +34,7 @@ import {
   MemberStatus,
   PlatformSettings,
   resolveMatriculePrefix,
+  SiteShowcaseConfig,
   UserAccount,
 } from '../../types/synapeci';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
@@ -30,6 +44,7 @@ interface MembersViewProps {
   members: MemberDossier[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  siteConfig: SiteShowcaseConfig | null;
   firebaseEmail?: string | null;
 }
 
@@ -37,6 +52,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   members,
   currentUser,
   settings,
+  siteConfig,
   firebaseEmail,
 }) => {
   const [search, setSearch] = useState('');
@@ -44,6 +60,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'TOUS' | MemberStatus>('TOUS');
   const [selectedMember, setSelectedMember] = useState<MemberDossier | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [exportingCard, setExportingCard] = useState<'pdf' | 'png' | null>(null);
 
   // Enforce strict fail-closed role-based territorial scoping
   const scopedMembers = useMemo(
@@ -139,14 +156,14 @@ export const MembersView: React.FC<MembersViewProps> = ({
     const issuedIso =
       extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
       new Date().toISOString().slice(0, 10);
-    const expiryDate = new Date(issuedIso);
-    expiryDate.setFullYear(expiryDate.getFullYear() + (settings?.cardValidityYears || 3));
+    const expiresIso = computeCardExpiryDate(issuedIso, settings?.cardValidityYears || 3);
 
     try {
       const batch = writeBatch(db);
       batch.update(doc(db, 'members', member.id), {
         matricule: nextMatricule,
         qrToken: nextQrToken,
+        cardTemplate: 'modele_1',
         updatedAt: serverTimestamp(),
       });
 
@@ -162,10 +179,10 @@ export const MembersView: React.FC<MembersViewProps> = ({
         memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
         memberStatus: member.status,
         cardStatus: member.cardStatus,
-        cardTemplate: member.cardTemplate || 'modele_2',
+        cardTemplate: 'modele_1',
         ownerUid: member.createdBy,
         issuedAt: issuedIso,
-        expiresAt: expiryDate.toISOString().slice(0, 10),
+        expiresAt: expiresIso,
         updatedAt: serverTimestamp(),
       });
 
@@ -528,13 +545,17 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 )}
               </div>
 
-              {/* 3D Card Preview */}
-              <div className="flex flex-col items-center">
-                <MemberCard3D
-                  template={selectedMember.cardTemplate || 'modele_2'}
-                  data={{
+              {/* 3D Card Preview + Direct CR80 Print/Export */}
+              <div className="flex flex-col items-center gap-3">
+                {(() => {
+                  const issuedIso = extractIsoDateFromFirestore(
+                    selectedMember.validatedAt || selectedMember.createdAt,
+                  );
+                  const memberCardPayload = {
                     matricule: selectedMember.matricule,
                     fullName: `${selectedMember.lastName} ${selectedMember.firstName}`,
+                    lastName: selectedMember.lastName,
+                    firstName: selectedMember.firstName,
                     region: selectedMember.region,
                     section: selectedMember.section,
                     establishment: selectedMember.establishment,
@@ -544,15 +565,61 @@ export const MembersView: React.FC<MembersViewProps> = ({
                     qrToken: selectedMember.qrToken,
                     memberStatus: selectedMember.status,
                     cardStatus: selectedMember.cardStatus,
-                    issuedAt: extractIsoDateFromFirestore(
-                      selectedMember.validatedAt || selectedMember.createdAt,
-                    ),
+                    issuedAt: issuedIso,
+                    expiresAt: computeCardExpiryDate(issuedIso, settings?.cardValidityYears ?? 3),
                     secretaryGeneral: settings?.secretaryGeneral,
                     stampModel: settings?.stampModel,
                     stampConfig: settings?.stampConfig,
                     headquarters: settings?.headquarters,
-                  }}
-                />
+                    contactPhone: siteConfig?.contactPhone,
+                    contactEmail: siteConfig?.contactEmail,
+                    contactWebsite: siteConfig?.contactWebsite,
+                    unionName: settings?.unionName,
+                    acronym: settings?.acronym,
+                  };
+                  return (
+                    <>
+                      <MemberCard3D data={memberCardPayload} />
+
+                      {selectedMember.status === 'actif' && selectedMember.matricule && (
+                        <div className="w-full max-w-[430px] flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-slate-100">
+                          <button
+                            type="button"
+                            disabled={exportingCard !== null}
+                            onClick={async () => {
+                              setExportingCard('pdf');
+                              try {
+                                await downloadCardSheetPdf(memberCardPayload, 'modele_1');
+                              } finally {
+                                setExportingCard(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            {exportingCard === 'pdf' ? 'PDF CR80...' : 'Imprimer / PDF (CR80)'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={exportingCard !== null}
+                            onClick={async () => {
+                              setExportingCard('png');
+                              try {
+                                await downloadCardSheetPng(memberCardPayload, 'modele_1');
+                              } finally {
+                                setExportingCard(null);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-lg"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-[#DF5200]" />
+                            {exportingCard === 'png' ? 'PNG...' : 'PNG (300 DPI)'}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

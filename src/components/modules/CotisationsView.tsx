@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Plus, Wallet } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
@@ -37,6 +37,12 @@ export const CotisationsView: React.FC<CotisationsViewProps> = ({
     useState<CotisationRecord['paymentMethod']>('Orange Money');
   const [reference, setReference] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (settings?.annualDuesFcfa !== undefined) {
+      setAmountFcfa(String(settings.annualDuesFcfa));
+    }
+  }, [settings?.annualDuesFcfa]);
 
   const allowRecord = canRecordCotisations(currentUser, firebaseEmail);
   const scopedCotisations = useMemo(

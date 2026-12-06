@@ -25,10 +25,12 @@ import {
   CardRequestStatus,
   CardRequestType,
   CardTemplateId,
+  computeCardExpiryDate,
   computeTeachingSeniorityLabel,
   extractIsoDateFromFirestore,
   MemberDossier,
   PlatformSettings,
+  SiteShowcaseConfig,
   UserAccount,
 } from '../../types/synapeci';
 import { MemberCard3D } from '../three/MemberCard3D';
@@ -41,6 +43,7 @@ interface MonDossierViewProps {
   cardRequests: CardRequest[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
+  siteConfig: SiteShowcaseConfig | null;
   onGoToAdhesion: () => void;
   onGoToVerification: () => void;
 }
@@ -64,6 +67,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
   cardRequests,
   currentUser,
   settings,
+  siteConfig,
   onGoToAdhesion,
   onGoToVerification,
 }) => {
@@ -79,7 +83,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
 
   const [requestModalMemberId, setRequestModalMemberId] = useState<string | null>(null);
   const [requestType, setRequestType] = useState<CardRequestType>('premiere_carte');
-  const [requestTemplate, setRequestTemplate] = useState<CardTemplateId>('modele_2');
+  const requestTemplate: CardTemplateId = 'modele_1';
   const [requestNotes, setRequestNotes] = useState('');
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -99,7 +103,6 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
   const openCardRequestForm = (member: MemberDossier) => {
     setFeedback(null);
     setRequestModalMemberId(member.id);
-    setRequestTemplate(member.cardTemplate || 'modele_2');
     setRequestType(
       member.cardStatus === 'revoquee'
         ? 'duplicata_perte'
@@ -567,8 +570,7 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                               >
                                 <div className="space-y-0.5">
                                   <div className="font-semibold text-slate-900">
-                                    {REQUEST_TYPE_LABELS[req.requestType]} ·{' '}
-                                    {req.cardTemplate === 'modele_1' ? 'Modèle 1' : 'Modèle 2'}
+                                    {REQUEST_TYPE_LABELS[req.requestType]} · Modèle 1 Institutionnel
                                   </div>
                                   {req.notes && (
                                     <div className="text-[11px] text-slate-500">{req.notes}</div>
@@ -593,39 +595,50 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                   </div>
 
                   <div className="lg:col-span-6 flex justify-center">
-                    <MemberCard3D
-                      template={
-                        requestModalMemberId === member.id
-                          ? requestTemplate
-                          : member.cardTemplate || 'modele_2'
-                      }
-                      data={{
-                        matricule: member.matricule,
-                        fullName: `${member.lastName} ${member.firstName}`,
-                        region: member.region,
-                        section: member.section,
-                        establishment: member.establishment,
-                        functionTitle: member.functionTitle,
-                        photoUrl:
-                          editingPhotoForId === member.id && draftPhoto
-                            ? draftPhoto
-                            : member.photoUrl,
-                        memberSignatureUrl:
-                          editingPhotoForId === member.id
-                            ? draftMemberSignature
-                            : member.memberSignatureUrl,
-                        qrToken: member.qrToken,
-                        memberStatus: member.status,
-                        cardStatus: member.cardStatus,
-                        issuedAt: extractIsoDateFromFirestore(
-                          member.validatedAt || member.createdAt,
-                        ),
-                        secretaryGeneral: settings?.secretaryGeneral,
-                        stampModel: settings?.stampModel,
-                        stampConfig: settings?.stampConfig,
-                        headquarters: settings?.headquarters,
-                      }}
-                    />
+                    {(() => {
+                      const issuedIso = extractIsoDateFromFirestore(
+                        member.validatedAt || member.createdAt,
+                      );
+                      return (
+                        <MemberCard3D
+                          data={{
+                            matricule: member.matricule,
+                            fullName: `${member.lastName} ${member.firstName}`,
+                            lastName: member.lastName,
+                            firstName: member.firstName,
+                            region: member.region,
+                            section: member.section,
+                            establishment: member.establishment,
+                            functionTitle: member.functionTitle,
+                            photoUrl:
+                              editingPhotoForId === member.id && draftPhoto
+                                ? draftPhoto
+                                : member.photoUrl,
+                            memberSignatureUrl:
+                              editingPhotoForId === member.id
+                                ? draftMemberSignature
+                                : member.memberSignatureUrl,
+                            qrToken: member.qrToken,
+                            memberStatus: member.status,
+                            cardStatus: member.cardStatus,
+                            issuedAt: issuedIso,
+                            expiresAt: computeCardExpiryDate(
+                              issuedIso,
+                              settings?.cardValidityYears ?? 3,
+                            ),
+                            secretaryGeneral: settings?.secretaryGeneral,
+                            stampModel: settings?.stampModel,
+                            stampConfig: settings?.stampConfig,
+                            headquarters: settings?.headquarters,
+                            contactPhone: siteConfig?.contactPhone,
+                            contactEmail: siteConfig?.contactEmail,
+                            contactWebsite: siteConfig?.contactWebsite,
+                            unionName: settings?.unionName,
+                            acronym: settings?.acronym,
+                          }}
+                        />
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -754,23 +767,10 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
 
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Modèle de carte souhaité (Recto-Verso complet)
+                          Modèle officiel de carte (Recto-Verso complet)
                         </label>
-                        <div className="flex items-center gap-2">
-                          {(['modele_1', 'modele_2'] as CardTemplateId[]).map((tpl) => (
-                            <button
-                              key={tpl}
-                              type="button"
-                              onClick={() => setRequestTemplate(tpl)}
-                              className={`flex-1 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
-                                requestTemplate === tpl
-                                  ? 'bg-[#0E7C3A] text-white border-[#0E7C3A]'
-                                  : 'bg-white text-slate-700 border-slate-200'
-                              }`}
-                            >
-                              {tpl === 'modele_1' ? 'Modèle 1' : 'Modèle 2'}
-                            </button>
-                          ))}
+                        <div className="w-full px-3 py-2 text-xs font-semibold rounded-lg bg-[#0E7C3A] text-white text-center">
+                          Modèle 1 · Institutionnel (Officiel)
                         </div>
                       </div>
                     </div>

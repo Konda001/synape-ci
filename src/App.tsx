@@ -58,9 +58,11 @@ import {
   AuditLog,
   CardRequest,
   CotisationRecord,
+  extractMatriculeSequenceNumber,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
+  PublicMemberCounter,
   SiteShowcaseConfig,
   SmsCampaign,
   StructureUnit,
@@ -135,28 +137,47 @@ function UnifiedPortalApp() {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [siteConfig, setSiteConfig] = useState<SiteShowcaseConfig | null>(null);
+  const [memberCounter, setMemberCounter] = useState<PublicMemberCounter | null>(null);
   const [smsCampaigns, setSmsCampaigns] = useState<SmsCampaign[]>([]);
   const [seeding, setSeeding] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncEpoch, setSyncEpoch] = useState(0);
 
-  // Public connection test + public national & showcase settings load (works before login)
+  // Public connection test + real-time public national, showcase & counter listeners (works before login)
   useEffect(() => {
     testConnection();
-    getDoc(doc(db, 'settings', 'national'))
-      .then((snap) => {
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'national'),
+      (snap) => {
         if (snap.exists()) {
           setSettings(snap.data() as PlatformSettings);
         }
-      })
-      .catch(() => undefined);
-    getDoc(doc(db, 'site_config', 'showcase'))
-      .then((snap) => {
+      },
+      () => undefined,
+    );
+    const unsubSite = onSnapshot(
+      doc(db, 'site_config', 'showcase'),
+      (snap) => {
         if (snap.exists()) {
           setSiteConfig(snap.data() as SiteShowcaseConfig);
         }
-      })
-      .catch(() => undefined);
+      },
+      () => undefined,
+    );
+    const unsubCounter = onSnapshot(
+      doc(db, 'public_stats', 'member_counter'),
+      (snap) => {
+        if (snap.exists()) {
+          setMemberCounter(snap.data() as PublicMemberCounter);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      unsubSettings();
+      unsubSite();
+      unsubCounter();
+    };
   }, []);
 
   // Auth listener & User profile synchronization (non-blocking)
@@ -292,22 +313,6 @@ function UnifiedPortalApp() {
       setSyncError(`Accès aux données (${path}) : ${msg}`);
     };
 
-    const unsubSettings = onSnapshot(
-      doc(db, 'settings', 'national'),
-      (snap) => {
-        if (snap.exists()) setSettings(snap.data() as PlatformSettings);
-      },
-      (err) => reportListenerError(err, OperationType.GET, 'settings/national'),
-    );
-
-    const unsubSiteConfig = onSnapshot(
-      doc(db, 'site_config', 'showcase'),
-      (snap) => {
-        if (snap.exists()) setSiteConfig(snap.data() as SiteShowcaseConfig);
-      },
-      (err) => reportListenerError(err, OperationType.GET, 'site_config/showcase'),
-    );
-
     const canSeeStructures =
       isBootAdmin ||
       (officerActive &&
@@ -436,8 +441,6 @@ function UnifiedPortalApp() {
     }
 
     return () => {
-      unsubSettings();
-      unsubSiteConfig();
       unsubStructures();
       unsubMembers();
       unsubCardRequests();
@@ -545,6 +548,48 @@ function UnifiedPortalApp() {
       .catch(() => undefined);
   }, [authReady, firebaseUser?.uid, isSg, users.length]);
 
+  // Keep /public_stats/member_counter aligned with national registry totals when SG is active
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !isSg || members.length === 0) return;
+    let maxSeq = 0;
+    let issuedCount = 0;
+    for (const m of members) {
+      if (m.matricule) {
+        issuedCount += 1;
+        const seq = extractMatriculeSequenceNumber(m.matricule);
+        if (seq !== null && seq > maxSeq && seq < 99999) {
+          maxSeq = seq;
+        }
+      }
+    }
+    const nextReg = Math.max(members.length, memberCounter?.registeredCount ?? 0);
+    const nextIssued = Math.max(issuedCount, memberCounter?.issuedCount ?? 0);
+    const nextSeq = Math.max(maxSeq, memberCounter?.lastSequence ?? 0);
+
+    if (
+      !memberCounter ||
+      memberCounter.registeredCount < nextReg ||
+      memberCounter.issuedCount < nextIssued ||
+      memberCounter.lastSequence < nextSeq
+    ) {
+      setDoc(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: nextReg,
+        issuedCount: nextIssued,
+        lastSequence: nextSeq,
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
+    }
+  }, [
+    authReady,
+    firebaseUser?.uid,
+    isSg,
+    members.length,
+    memberCounter?.registeredCount,
+    memberCounter?.issuedCount,
+    memberCounter?.lastSequence,
+  ]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-[#F8FAF9] flex items-center justify-center">
@@ -581,7 +626,7 @@ function UnifiedPortalApp() {
             className="flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-[#111827] whitespace-nowrap shrink-0"
           >
             <SynapeciCrest className="w-9 h-9 shrink-0" />
-            <span>SYNAPE-CI</span>
+            <span>{settings?.acronym || 'SYNAPE-CI'}</span>
           </button>
 
           {/* Zone 2: 5 Unified Site Links */}
@@ -660,7 +705,9 @@ function UnifiedPortalApp() {
             <div className="px-4 py-3.5 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <SynapeciCrest className="w-8 h-8" />
-                <span className="text-sm font-bold text-[#111827]">SYNAPE-CI DIGITAL</span>
+                <span className="text-sm font-bold text-[#111827]">
+                  {settings?.acronym || 'SYNAPE-CI'} DIGITAL
+                </span>
               </div>
               <button
                 type="button"
@@ -774,6 +821,8 @@ function UnifiedPortalApp() {
             members={ownMembers}
             currentUser={currentUser}
             settings={settings}
+            siteConfig={siteConfig}
+            memberCounter={memberCounter}
             signingIn={signingIn}
             onSignIn={() => handleSignIn('adhesion')}
             onNavigateSite={navigateSite}
@@ -932,6 +981,7 @@ function UnifiedPortalApp() {
                   cardRequests={ownCardRequests}
                   currentUser={currentUser}
                   settings={settings}
+                  siteConfig={siteConfig}
                   onGoToAdhesion={() => navigateSite('adhesion')}
                   onGoToVerification={() => setActiveTab('verification')}
                 />
@@ -954,6 +1004,7 @@ function UnifiedPortalApp() {
                   members={scopedMembers}
                   currentUser={currentUser}
                   settings={settings}
+                  siteConfig={siteConfig}
                   firebaseEmail={firebaseUser.email}
                 />
               )}
@@ -963,6 +1014,7 @@ function UnifiedPortalApp() {
                   cardRequests={scopedCardRequests}
                   currentUser={currentUser}
                   settings={settings}
+                  memberCounter={memberCounter}
                   firebaseEmail={firebaseUser.email}
                 />
               )}
@@ -972,6 +1024,7 @@ function UnifiedPortalApp() {
                   cardRequests={scopedCardRequests}
                   currentUser={currentUser}
                   settings={settings}
+                  siteConfig={siteConfig}
                   firebaseEmail={firebaseUser.email}
                 />
               )}
@@ -1030,7 +1083,9 @@ function UnifiedPortalApp() {
             <SynapeciCrest className="w-8 h-8 shrink-0" />
             <div>
               <div className="font-bold text-[#111827]">
-                SYNAPE-CI — Syndicat National des Acteurs du Privé de l&apos;Éducation de Côte d&apos;Ivoire
+                {settings?.acronym || 'SYNAPE-CI'} —{' '}
+                {settings?.unionName ||
+                  "Syndicat National des Acteurs du Privé de l'Éducation de Côte d'Ivoire"}
               </div>
               <div className="text-[11px] text-slate-500">
                 {SYNAPECI_INSTITUTIONAL_CONTACT.motto} · Siège :{' '}
