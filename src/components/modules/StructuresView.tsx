@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Building2, Map, Plus } from 'lucide-react';
 import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
@@ -8,11 +8,12 @@ import {
   scopeStructuresForUser,
 } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
-import { MemberDossier, StructureUnit, UserAccount } from '../../types/synapeci';
+import { MemberDossier, RegionGeoNode, StructureUnit, UserAccount } from '../../types/synapeci';
 
 interface StructuresViewProps {
   structures: StructureUnit[];
   members: MemberDossier[];
+  regions?: RegionGeoNode[];
   currentUser: UserAccount | null;
   firebaseEmail?: string | null;
 }
@@ -20,9 +21,11 @@ interface StructuresViewProps {
 export const StructuresView: React.FC<StructuresViewProps> = ({
   structures,
   members,
+  regions,
   currentUser,
   firebaseEmail,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const isRegionLocked =
     currentUser?.role === 'responsable_regional' || currentUser?.role === 'responsable_section';
   const allowCreate = canCreateStructures(currentUser, firebaseEmail);
@@ -34,12 +37,25 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
   const [region, setRegion] = useState(
     isRegionLocked && currentUser?.assignedRegion
       ? currentUser.assignedRegion
-      : IVORY_COAST_REGIONS[0].name,
+      : activeRegions[0].name,
   );
   const [department, setDepartment] = useState('');
   const [delegateName, setDelegateName] = useState('');
   const [delegateContact, setDelegateContact] = useState('');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (activeRegions.length === 0) return;
+    if (isRegionLocked && currentUser?.assignedRegion) {
+      if (region !== currentUser.assignedRegion) {
+        setRegion(currentUser.assignedRegion);
+      }
+      return;
+    }
+    if (!activeRegions.some((r) => r.name === region)) {
+      setRegion(activeRegions[0].name);
+    }
+  }, [activeRegions, region, isRegionLocked, currentUser?.assignedRegion]);
 
   const scopedStructures = scopeStructuresForUser(structures, currentUser, firebaseEmail);
   const scopedMembers = scopeMembersForUser(members, currentUser, firebaseEmail);
@@ -164,7 +180,7 @@ export const StructuresView: React.FC<StructuresViewProps> = ({
               onChange={(e) => setRegion(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
             >
-              {IVORY_COAST_REGIONS.map((r) => (
+              {activeRegions.map((r) => (
                 <option key={r.code} value={r.name}>
                   {r.name}
                 </option>

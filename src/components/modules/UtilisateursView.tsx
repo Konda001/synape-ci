@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { History, Lock, Shield, UserCog } from 'lucide-react';
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
-import { syncOfficerRoutingDocs } from '../../lib/memberFirebaseHelpers';
+import { handleFirestoreError, OperationType } from '../../lib/firebase';
+import { assignUserRoleAndSync } from '../../lib/memberFirebaseHelpers';
 import { isFullAccessSgEmail, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
   isSecretaryGeneral,
@@ -14,6 +13,7 @@ import {
   CardRequest,
   CotisationRecord,
   MemberDossier,
+  RegionGeoNode,
   StructureUnit,
   UserAccount,
   UserRole,
@@ -27,6 +27,7 @@ interface UtilisateursViewProps {
   cardRequests: CardRequest[];
   cotisations: CotisationRecord[];
   structures: StructureUnit[];
+  regions?: RegionGeoNode[];
   currentUser: UserAccount | null;
   firebaseEmail?: string | null;
 }
@@ -48,128 +49,16 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
   cardRequests,
   cotisations,
   structures,
+  regions,
   currentUser,
   firebaseEmail,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const [tab, setTab] = useState<'roles' | 'audit'>('roles');
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const isSg = isSecretaryGeneral(currentUser, firebaseEmail);
-
-  const syncAuthorizedScope = async (
-    targetUid: string,
-    role: UserRole,
-    status: UserStatus,
-    assignedRegion: string,
-    assignedSection: string,
-  ) => {
-    const isActive = status === 'actif';
-    const updates: { refPath: [string, string]; authorizedUids: string[] }[] = [];
-
-    for (const m of members) {
-      const current = Array.isArray(m.authorizedUids) ? m.authorizedUids : [m.createdBy];
-      const shouldInclude =
-        targetUid === m.createdBy ||
-        (isActive &&
-          (role === 'secretaire_general' ||
-            role === 'super_admin' ||
-            role === 'admin_national' ||
-            (role === 'responsable_regional' && Boolean(assignedRegion) && m.region === assignedRegion) ||
-            (role === 'responsable_section' && Boolean(assignedSection) && m.section === assignedSection) ||
-            (role === 'operateur_cartes' && m.status === 'actif')));
-
-      const nextSet = new Set(current.filter((id) => id && id !== targetUid));
-      if (shouldInclude) nextSet.add(targetUid);
-      const nextList = Array.from(nextSet).slice(0, 20);
-      if (nextList.length === 0) nextList.push(m.createdBy);
-
-      const changed =
-        nextList.length !== current.length || nextList.some((v, idx) => current[idx] !== v);
-      if (changed) {
-        updates.push({ refPath: ['members', m.id], authorizedUids: nextList });
-      }
-    }
-
-    for (const r of cardRequests) {
-      const current = Array.isArray(r.authorizedUids) ? r.authorizedUids : [r.requestedBy];
-      const shouldInclude =
-        targetUid === r.requestedBy ||
-        (isActive &&
-          (role === 'secretaire_general' ||
-            role === 'super_admin' ||
-            role === 'admin_national' ||
-            role === 'operateur_cartes' ||
-            (role === 'responsable_regional' && Boolean(assignedRegion) && r.region === assignedRegion) ||
-            (role === 'responsable_section' && Boolean(assignedSection) && r.section === assignedSection)));
-
-      const nextSet = new Set(current.filter((id) => id && id !== targetUid));
-      if (shouldInclude) nextSet.add(targetUid);
-      const nextList = Array.from(nextSet).slice(0, 20);
-      if (nextList.length === 0) nextList.push(r.requestedBy);
-
-      const changed =
-        nextList.length !== current.length || nextList.some((v, idx) => current[idx] !== v);
-      if (changed) {
-        updates.push({ refPath: ['card_requests', r.id], authorizedUids: nextList });
-      }
-    }
-
-    for (const c of cotisations) {
-      const current = Array.isArray(c.authorizedUids) ? c.authorizedUids : [c.recordedBy];
-      const shouldInclude =
-        targetUid === c.recordedBy ||
-        (isActive &&
-          (role === 'secretaire_general' ||
-            role === 'super_admin' ||
-            (role === 'responsable_regional' && Boolean(assignedRegion) && c.region === assignedRegion) ||
-            (role === 'responsable_section' && Boolean(assignedSection) && c.section === assignedSection)));
-
-      const nextSet = new Set(current.filter((id) => id && id !== targetUid));
-      if (shouldInclude) nextSet.add(targetUid);
-      const nextList = Array.from(nextSet).slice(0, 20);
-      if (nextList.length === 0) nextList.push(c.recordedBy);
-
-      const changed =
-        nextList.length !== current.length || nextList.some((v, idx) => current[idx] !== v);
-      if (changed) {
-        updates.push({ refPath: ['cotisations', c.id], authorizedUids: nextList });
-      }
-    }
-
-    for (const s of structures) {
-      const current = Array.isArray(s.authorizedUids) ? s.authorizedUids : [];
-      const shouldInclude =
-        isActive &&
-        (role === 'secretaire_general' ||
-          role === 'super_admin' ||
-          role === 'admin_national' ||
-          (role === 'responsable_regional' && Boolean(assignedRegion) && s.region === assignedRegion) ||
-          (role === 'responsable_section' && Boolean(assignedRegion) && s.region === assignedRegion));
-
-      const nextSet = new Set(current.filter((id) => id && id !== targetUid));
-      if (shouldInclude) nextSet.add(targetUid);
-      const nextList = Array.from(nextSet).slice(0, 20);
-
-      const changed =
-        nextList.length !== current.length || nextList.some((v, idx) => current[idx] !== v);
-      if (changed) {
-        updates.push({ refPath: ['structures', s.id], authorizedUids: nextList });
-      }
-    }
-
-    for (let i = 0; i < updates.length; i += 400) {
-      const chunk = updates.slice(i, i + 400);
-      const batch = writeBatch(db);
-      for (const item of chunk) {
-        batch.update(doc(db, item.refPath[0], item.refPath[1]), {
-          authorizedUids: item.authorizedUids,
-          ...(item.refPath[0] !== 'cotisations' ? { updatedAt: serverTimestamp() } : {}),
-        });
-      }
-      await batch.commit();
-    }
-  };
 
   const handleRoleUpdate = async (
     target: UserAccount,
@@ -182,67 +71,21 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
     setBusyUid(target.uid);
     setStatusMessage(null);
 
-    const normalizedRegion =
-      role === 'secretaire_general' || role === 'super_admin' || role === 'admin_national'
-        ? 'National'
-        : role === 'responsable_regional' || role === 'responsable_section'
-          ? assignedRegion && assignedRegion !== 'National'
-            ? assignedRegion
-            : IVORY_COAST_REGIONS[0].name
-          : '';
-
-    const regionMeta = IVORY_COAST_REGIONS.find((r) => r.name === normalizedRegion);
-    const normalizedSection =
-      role === 'responsable_section'
-        ? regionMeta?.sections.includes(assignedSection)
-          ? assignedSection
-          : regionMeta?.sections[0] || ''
-        : '';
-
-    const logId = `log-usr-${Date.now()}`;
     try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'users', target.uid), {
+      const { normalizedRegion, normalizedSection } = await assignUserRoleAndSync({
+        actor: currentUser,
+        target,
         role,
         status,
-        assignedRegion: normalizedRegion,
-        assignedSection: normalizedSection,
-        updatedAt: serverTimestamp(),
+        assignedRegion,
+        assignedSection,
+        regions: activeRegions,
+        users,
+        members,
+        cardRequests,
+        cotisations,
+        structures,
       });
-      batch.set(doc(db, 'audit_logs', logId), {
-        id: logId,
-        action: 'MODIFICATION_ROLE_UTILISATEUR',
-        targetType: 'utilisateur',
-        targetId: target.uid,
-        summary: `Habilitations mises à jour pour ${target.displayName} : ${ROLE_LABELS[role]}, statut ${status}, périmètre ${normalizedSection || normalizedRegion || 'Personnel'}.`,
-        actorUid: currentUser.uid,
-        actorName: currentUser.displayName,
-        actorRole: currentUser.role,
-        region: normalizedRegion || 'National',
-        createdAt: serverTimestamp(),
-      });
-      await batch.commit();
-
-      await syncAuthorizedScope(
-        target.uid,
-        role,
-        status,
-        normalizedRegion,
-        normalizedSection,
-      );
-
-      const nextUsers = users.map((u) =>
-        u.uid === target.uid
-          ? {
-              ...u,
-              role,
-              status,
-              assignedRegion: normalizedRegion,
-              assignedSection: normalizedSection,
-            }
-          : u,
-      );
-      await syncOfficerRoutingDocs(nextUsers);
 
       setStatusMessage(
         `Droits mis à jour pour ${target.displayName} (${ROLE_LABELS[role]} · ${normalizedSection || normalizedRegion || 'Accès personnel'}).`,
@@ -329,8 +172,8 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {users.map((u) => {
                     const regionMeta =
-                      IVORY_COAST_REGIONS.find((r) => r.name === u.assignedRegion) ||
-                      IVORY_COAST_REGIONS[0];
+                      activeRegions.find((r) => r.name === u.assignedRegion) ||
+                      activeRegions[0];
                     const isPrimarySgOrSelf =
                       isFullAccessSgEmail(u.email) ||
                       (u.uid === currentUser?.uid &&
@@ -371,7 +214,7 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
                           {u.role === 'responsable_regional' || u.role === 'responsable_section' ? (
                             <select
                               disabled={busyUid === u.uid}
-                              value={u.assignedRegion || IVORY_COAST_REGIONS[0].name}
+                              value={u.assignedRegion || activeRegions[0].name}
                               onChange={(e) =>
                                 handleRoleUpdate(
                                   u,
@@ -383,7 +226,7 @@ export const UtilisateursView: React.FC<UtilisateursViewProps> = ({
                               }
                               className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                             >
-                              {IVORY_COAST_REGIONS.map((r) => (
+                              {activeRegions.map((r) => (
                                 <option key={r.code} value={r.name}>
                                   {r.name}
                                 </option>

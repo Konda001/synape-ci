@@ -39,7 +39,13 @@ import {
   testConnection,
   withFirestoreRetry,
 } from './lib/firebase';
-import { isFullAccessSgEmail, SECRETARY_GENERAL_EMAIL } from './data/ivoryCoastRegions';
+import {
+  isFullAccessSgEmail,
+  IVORY_COAST_REGIONS,
+  resolveActiveRegions,
+  sanitizeRegionsForFirestore,
+  SECRETARY_GENERAL_EMAIL,
+} from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
 import { syncOfficerRoutingDocs } from './lib/memberFirebaseHelpers';
 import { seedNationalRegistry } from './lib/seedData';
@@ -63,6 +69,7 @@ import {
   NavSectionId,
   PlatformSettings,
   PublicMemberCounter,
+  RegionsConfig,
   SiteShowcaseConfig,
   SmsCampaign,
   StructureUnit,
@@ -137,13 +144,14 @@ function UnifiedPortalApp() {
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [settings, setSettings] = useState<PlatformSettings | null>(null);
   const [siteConfig, setSiteConfig] = useState<SiteShowcaseConfig | null>(null);
+  const [regionsConfig, setRegionsConfig] = useState<RegionsConfig | null>(null);
   const [memberCounter, setMemberCounter] = useState<PublicMemberCounter | null>(null);
   const [smsCampaigns, setSmsCampaigns] = useState<SmsCampaign[]>([]);
   const [seeding, setSeeding] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncEpoch, setSyncEpoch] = useState(0);
 
-  // Public connection test + real-time public national, showcase & counter listeners (works before login)
+  // Public connection test + real-time public national, showcase, regions & counter listeners (works before login)
   useEffect(() => {
     testConnection();
     const unsubSettings = onSnapshot(
@@ -164,6 +172,15 @@ function UnifiedPortalApp() {
       },
       () => undefined,
     );
+    const unsubRegions = onSnapshot(
+      doc(db, 'regions_config', 'national'),
+      (snap) => {
+        if (snap.exists()) {
+          setRegionsConfig(snap.data() as RegionsConfig);
+        }
+      },
+      () => undefined,
+    );
     const unsubCounter = onSnapshot(
       doc(db, 'public_stats', 'member_counter'),
       (snap) => {
@@ -176,6 +193,7 @@ function UnifiedPortalApp() {
     return () => {
       unsubSettings();
       unsubSite();
+      unsubRegions();
       unsubCounter();
     };
   }, []);
@@ -535,13 +553,30 @@ function UnifiedPortalApp() {
     }
   };
 
-  // Ensure /officer_routing/national is initialized for already-seeded deployments
+  const activeRegions = resolveActiveRegions(regionsConfig);
+
+  // Ensure /officer_routing/national and /regions_config/national are initialized for already-seeded deployments
   useEffect(() => {
-    if (!authReady || !firebaseUser || !isSg || users.length === 0) return;
+    if (!authReady || !firebaseUser || !isSg) return;
+    getDoc(doc(db, 'regions_config', 'national'))
+      .then((snap) => {
+        if (!snap.exists()) {
+          return setDoc(doc(db, 'regions_config', 'national'), {
+            id: 'national',
+            regions: sanitizeRegionsForFirestore(IVORY_COAST_REGIONS),
+            updatedBy: firebaseUser.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
+
+    if (users.length === 0) return;
     getDoc(doc(db, 'officer_routing', 'national'))
       .then((snap) => {
         if (!snap.exists()) {
-          return syncOfficerRoutingDocs(users);
+          return syncOfficerRoutingDocs(users, activeRegions);
         }
         return undefined;
       })
@@ -799,6 +834,7 @@ function UnifiedPortalApp() {
           <VitrineHomeView
             settings={settings}
             siteConfig={siteConfig}
+            regions={activeRegions}
             members={isOfficer ? scopedMembers : []}
             structures={isOfficer ? scopedStructures : []}
             isAuthenticated={isOfficer}
@@ -811,6 +847,7 @@ function UnifiedPortalApp() {
           <SyndicatMissionsView
             settings={settings}
             siteConfig={siteConfig}
+            regions={activeRegions}
             structures={isOfficer ? scopedStructures : []}
             onNavigateSite={navigateSite}
           />
@@ -822,6 +859,7 @@ function UnifiedPortalApp() {
             currentUser={currentUser}
             settings={settings}
             siteConfig={siteConfig}
+            regions={activeRegions}
             memberCounter={memberCounter}
             signingIn={signingIn}
             onSignIn={() => handleSignIn('adhesion')}
@@ -993,6 +1031,7 @@ function UnifiedPortalApp() {
                   cotisations={scopedCotisations}
                   auditLogs={auditLogs}
                   settings={settings}
+                  regions={activeRegions}
                   onNavigate={handleDashboardNavigate}
                   onSeedDatabase={handleManualSeed}
                   isAdmin={isSg}
@@ -1002,6 +1041,7 @@ function UnifiedPortalApp() {
               {activeTab === 'membres' && allowedTabs.includes('membres') && (
                 <MembersView
                   members={scopedMembers}
+                  regions={activeRegions}
                   currentUser={currentUser}
                   settings={settings}
                   siteConfig={siteConfig}
@@ -1012,6 +1052,7 @@ function UnifiedPortalApp() {
                 <InscriptionsView
                   members={scopedMembers}
                   cardRequests={scopedCardRequests}
+                  regions={activeRegions}
                   currentUser={currentUser}
                   settings={settings}
                   memberCounter={memberCounter}
@@ -1033,6 +1074,7 @@ function UnifiedPortalApp() {
                 <StructuresView
                   structures={scopedStructures}
                   members={scopedMembers}
+                  regions={activeRegions}
                   currentUser={currentUser}
                   firebaseEmail={firebaseUser.email}
                 />
@@ -1047,7 +1089,11 @@ function UnifiedPortalApp() {
                 />
               )}
               {activeTab === 'statistiques' && allowedTabs.includes('statistiques') && (
-                <StatistiquesView members={scopedMembers} cotisations={scopedCotisations} />
+                <StatistiquesView
+                  members={scopedMembers}
+                  cotisations={scopedCotisations}
+                  regions={activeRegions}
+                />
               )}
               {activeTab === 'utilisateurs' && allowedTabs.includes('utilisateurs') && (
                 <UtilisateursView
@@ -1057,6 +1103,7 @@ function UnifiedPortalApp() {
                   cardRequests={scopedCardRequests}
                   cotisations={scopedCotisations}
                   structures={scopedStructures}
+                  regions={activeRegions}
                   currentUser={currentUser}
                   firebaseEmail={firebaseUser.email}
                 />
@@ -1065,7 +1112,12 @@ function UnifiedPortalApp() {
                 <ParametresView
                   settings={settings}
                   siteConfig={siteConfig}
+                  regions={activeRegions}
+                  users={users}
                   members={scopedMembers}
+                  cardRequests={scopedCardRequests}
+                  cotisations={scopedCotisations}
+                  structures={scopedStructures}
                   smsCampaigns={smsCampaigns}
                   currentUser={currentUser}
                   firebaseEmail={firebaseUser.email}

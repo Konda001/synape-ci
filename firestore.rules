@@ -520,6 +520,46 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidRegionGeoNode(node) {
+      return node is map &&
+        node.keys().hasAll(['code', 'name', 'capital', 'departments', 'sections', 'coords3d']) &&
+        node.keys().hasOnly([
+          'code', 'name', 'capital', 'departments', 'sections', 'coords3d',
+          'regionalOfficerName', 'regionalOfficerPhone', 'regionalOfficerUid', 'drenaOfficers'
+        ]) &&
+        isStringBounded(node.code, 2, 16) &&
+        isStringBounded(node.name, 2, 80) &&
+        isStringBounded(node.capital, 2, 80) &&
+        node.departments is list &&
+        node.departments.size() >= 1 &&
+        node.departments.size() <= 40 &&
+        node.departments[0] is string &&
+        node.sections is list &&
+        node.sections.size() >= 1 &&
+        node.sections.size() <= 40 &&
+        node.sections[0] is string &&
+        node.coords3d is list &&
+        node.coords3d.size() == 2 &&
+        node.coords3d[0] is number &&
+        node.coords3d[1] is number &&
+        (!('regionalOfficerName' in node) || isStringBounded(node.regionalOfficerName, 0, 120)) &&
+        (!('regionalOfficerPhone' in node) || isStringBounded(node.regionalOfficerPhone, 0, 40)) &&
+        (!('regionalOfficerUid' in node) || isStringBounded(node.regionalOfficerUid, 0, 128)) &&
+        (!('drenaOfficers' in node) || node.drenaOfficers is map);
+    }
+
+    function isValidRegionsConfig(data) {
+      return data.keys().hasAll(['id', 'regions', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'regions', 'updatedBy', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.regions is list &&
+        data.regions.size() >= 1 &&
+        data.regions.size() <= 60 &&
+        isValidRegionGeoNode(data.regions[0]) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
 
     // /users/{userId} — PII & RBAC Profiles (Only SG National manages roles)
@@ -820,7 +860,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isSecretaryGeneral();
 
-      allow delete: if false;
+      allow delete: if isValidId(scopeId) && isSecretaryGeneral();
     }
 
     // /cni_locks/{cniKey} — Non-PII National CNI Uniqueness Index
@@ -921,7 +961,7 @@ service cloud.firestore {
         incoming().recordedBy == existing().recordedBy &&
         incoming().createdAt == existing().createdAt &&
         isSecretaryGeneral() &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountFcfa', 'reference', 'authorizedUids']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amountFcfa', 'reference', 'region', 'section', 'authorizedUids']);
 
       allow delete: if isValidId(cotisationId) && isSecretaryGeneral();
     }
@@ -1075,6 +1115,35 @@ service cloud.firestore {
             incoming().lastSequence <= existing().lastSequence + 1
           )
         );
+
+      allow delete: if false;
+    }
+
+    // /regions_config/{configId} — National Regions, DRENA & Officers Directory (Exclusive SG National)
+    match /regions_config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(configId) &&
+        configId == 'national' &&
+        isValidRegionsConfig(incoming()) &&
+        incoming().id == configId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isSecretaryGeneral();
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(configId) &&
+        configId == 'national' &&
+        isValidRegionsConfig(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isSecretaryGeneral() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'regions', 'updatedBy', 'updatedAt'
+        ]);
 
       allow delete: if false;
     }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CreditCard,
@@ -16,6 +16,7 @@ import {
   MemberDossier,
   NavSectionId,
   PlatformSettings,
+  RegionGeoNode,
   StructureUnit,
 } from '../../types/synapeci';
 import { NationalTerritorial3D } from '../three/NationalTerritorial3D';
@@ -27,6 +28,7 @@ interface DashboardViewProps {
   cotisations: CotisationRecord[];
   auditLogs: AuditLog[];
   settings: PlatformSettings | null;
+  regions?: RegionGeoNode[];
   onNavigate: (tab: NavSectionId) => void;
   onSeedDatabase?: () => Promise<void>;
   isAdmin: boolean;
@@ -39,12 +41,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   cotisations,
   auditLogs,
   settings,
+  regions,
   onNavigate,
   onSeedDatabase,
   isAdmin,
   seeding,
 }) => {
-  const [selectedRegion, setSelectedRegion] = useState<string>(IVORY_COAST_REGIONS[0].name);
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
+  const [selectedRegion, setSelectedRegion] = useState<string>(activeRegions[0].name);
+
+  useEffect(() => {
+    if (activeRegions.length > 0 && !activeRegions.some((r) => r.name === selectedRegion)) {
+      setSelectedRegion(activeRegions[0].name);
+    }
+  }, [activeRegions, selectedRegion]);
 
   const totalMembers = members.length;
   const activeMembers = members.filter((m) => m.status === 'actif').length;
@@ -57,7 +67,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const regionMembers = members.filter((m) => m.region === selectedRegion);
   const regionActive = regionMembers.filter((m) => m.status === 'actif').length;
   const regionStructures = structures.filter((s) => s.region === selectedRegion);
-  const regionMeta = IVORY_COAST_REGIONS.find((r) => r.name === selectedRegion);
+  const regionMeta = activeRegions.find((r) => r.name === selectedRegion) || activeRegions[0];
 
   return (
     <div className="space-y-6">
@@ -177,6 +187,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="lg:col-span-8">
           <NationalTerritorial3D
             members={members}
+            regions={activeRegions}
             selectedRegion={selectedRegion}
             onSelectRegion={setSelectedRegion}
           />
@@ -222,7 +233,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onChange={(e) => setSelectedRegion(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
               >
-                {IVORY_COAST_REGIONS.map((r) => (
+                {activeRegions.map((r) => (
                   <option key={r.code} value={r.name}>
                     {r.name} ({r.capital})
                   </option>
@@ -232,11 +243,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="space-y-2">
               <div className="text-xs font-semibold text-slate-700">
-                Sections &amp; délégations rattachées ({regionStructures.length})
+                DRENA &amp; délégations rattachées ({regionStructures.length})
               </div>
               {regionMeta && (
                 <div className="text-xs text-slate-600 leading-relaxed">
                   {regionMeta.sections.join(' · ')}
+                </div>
+              )}
+              {regionMeta?.regionalOfficerName && (
+                <div className="text-xs text-slate-700 pt-1">
+                  Délégué régional : <strong>{regionMeta.regionalOfficerName}</strong>
+                  {regionMeta.regionalOfficerPhone ? ` · ${regionMeta.regionalOfficerPhone}` : ''}
                 </div>
               )}
             </div>

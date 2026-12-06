@@ -752,11 +752,29 @@ export interface SmsCampaign {
   createdAt?: unknown;
 }
 
+export interface DrenaOfficerAssignment {
+  name: string;
+  phone?: string;
+  uid?: string;
+}
+
 export interface RegionGeoNode {
   code: string;
   name: string;
   capital: string;
   departments: string[];
-  sections: string[];
+  sections: string[]; // DRENA / Sections syndicales
   coords3d: [number, number]; // [x, z] on the Côte d'Ivoire 3D territorial plate
+  regionalOfficerName?: string;
+  regionalOfficerPhone?: string;
+  regionalOfficerUid?: string;
+  drenaOfficers?: Record<string, DrenaOfficerAssignment>;
 }
+
+export interface RegionsConfig {
+  id: string;
+  regions: RegionGeoNode[];
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+

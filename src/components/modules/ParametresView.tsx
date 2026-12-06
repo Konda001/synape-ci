@@ -8,6 +8,7 @@ import {
   EyeOff,
   Globe,
   Image as ImageIcon,
+  MapPin,
   MessageSquare,
   Palette,
   PenTool,
@@ -33,9 +34,12 @@ import {
   SMS_TEMPLATES,
 } from '../../data/unionContent';
 import {
+  CardRequest,
+  CotisationRecord,
   getDefaultStampConfig,
   MemberDossier,
   PlatformSettings,
+  RegionGeoNode,
   resolveCardSignatureDate,
   resolveMatriculePrefix,
   resolveSecretaryGeneralName,
@@ -48,6 +52,7 @@ import {
   StampFontId,
   StampFontWeight,
   StampModelId,
+  StructureUnit,
   UserAccount,
 } from '../../types/synapeci';
 import {
@@ -56,27 +61,39 @@ import {
   STAMP_COLOR_PRESETS,
   STAMP_MODELS_META,
 } from '../ui/OfficialStampSvg';
+import { RegionsAdminPanel } from './RegionsAdminPanel';
 
 interface ParametresViewProps {
   settings: PlatformSettings | null;
   siteConfig: SiteShowcaseConfig | null;
+  regions?: RegionGeoNode[];
+  users?: UserAccount[];
   members: MemberDossier[];
+  cardRequests?: CardRequest[];
+  cotisations?: CotisationRecord[];
+  structures?: StructureUnit[];
   smsCampaigns: SmsCampaign[];
   currentUser: UserAccount | null;
   firebaseEmail?: string | null;
 }
 
-type ParamTabId = 'site' | 'tampons' | 'communication' | 'national';
+type ParamTabId = 'site' | 'tampons' | 'regions' | 'communication' | 'national';
 
 export const ParametresView: React.FC<ParametresViewProps> = ({
   settings,
   siteConfig,
+  regions,
+  users = [],
   members,
+  cardRequests = [],
+  cotisations = [],
+  structures = [],
   smsCampaigns,
   currentUser,
   firebaseEmail,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<ParamTabId>('site');
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
 
   // --- Access Check: EXCLUSIVELY Secrétaire Général National ---
   const hasFullSgAccess = useMemo(
@@ -200,11 +217,17 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
 
   // --- 3. SMS Communication State ---
   const [audienceScope, setAudienceScope] = useState<'tous' | 'actifs' | 'region'>('tous');
-  const [targetRegion, setTargetRegion] = useState(IVORY_COAST_REGIONS[0].name);
+  const [targetRegion, setTargetRegion] = useState(activeRegions[0].name);
   const [smsTitle, setSmsTitle] = useState('Information du Secrétariat Général National');
   const [smsMessage, setSmsMessage] = useState(SMS_TEMPLATES[0].body);
   const [sendingSms, setSendingSms] = useState(false);
   const [smsFeedback, setSmsFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (activeRegions.length > 0 && !activeRegions.some((r) => r.name === targetRegion)) {
+      setTargetRegion(activeRegions[0].name);
+    }
+  }, [activeRegions, targetRegion]);
 
   const targetedMembers = useMemo(() => {
     return members.filter((m) => {
@@ -636,6 +659,19 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         >
           <Stamp className="w-3.5 h-3.5 text-[#0E7C3A]" />
           Tampons &amp; Cachet SG
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('regions')}
+          className={`inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+            activeSubTab === 'regions'
+              ? 'bg-white text-[#111827] shadow-xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <MapPin className="w-3.5 h-3.5 text-[#0E7C3A]" />
+          Régions, DRENA &amp; Responsables ({activeRegions.length})
         </button>
 
         <button
@@ -1562,6 +1598,20 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
         </form>
       )}
 
+      {/* TAB 2B: GESTION DES RÉGIONS, DRENA & RESPONSABLES */}
+      {activeSubTab === 'regions' && (
+        <RegionsAdminPanel
+          regions={activeRegions}
+          users={users}
+          members={members}
+          cardRequests={cardRequests}
+          cotisations={cotisations}
+          structures={structures}
+          currentUser={currentUser}
+          hasFullSgAccess={hasFullSgAccess}
+        />
+      )}
+
       {/* TAB 3: COMMUNICATION SMS AUX MEMBRES */}
       {activeSubTab === 'communication' && (
         <div className="space-y-6">
@@ -1627,7 +1677,7 @@ export const ParametresView: React.FC<ParametresViewProps> = ({
                       onChange={(e) => setTargetRegion(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
                     >
-                      {IVORY_COAST_REGIONS.map((r) => (
+                      {activeRegions.map((r) => (
                         <option key={r.code} value={r.name}>
                           {r.name}
                         </option>

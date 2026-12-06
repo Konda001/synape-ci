@@ -56,6 +56,7 @@ import {
   NavSectionId,
   PlatformSettings,
   PublicMemberCounter,
+  RegionGeoNode,
   resolveMatriculePrefix,
   resolveSecretaryGeneralName,
   resolveStampModel,
@@ -167,6 +168,7 @@ const ShowcasePhotoFrame: React.FC<ShowcasePhotoFrameProps> = ({
 interface VitrineHomeViewProps {
   settings: PlatformSettings | null;
   siteConfig: SiteShowcaseConfig | null;
+  regions?: RegionGeoNode[];
   members: MemberDossier[];
   structures: StructureUnit[];
   isAuthenticated: boolean;
@@ -177,14 +179,22 @@ interface VitrineHomeViewProps {
 export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
   settings,
   siteConfig,
+  regions,
   members,
   structures,
   isAuthenticated,
   onNavigateSite,
   onOpenPlatformModule,
 }) => {
-  const [selectedRegion, setSelectedRegion] = useState(IVORY_COAST_REGIONS[0].name);
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
+  const [selectedRegion, setSelectedRegion] = useState(activeRegions[0].name);
   const [selectedDemoIdx, setSelectedDemoIdx] = useState(0);
+
+  useEffect(() => {
+    if (activeRegions.length > 0 && !activeRegions.some((r) => r.name === selectedRegion)) {
+      setSelectedRegion(activeRegions[0].name);
+    }
+  }, [activeRegions, selectedRegion]);
 
   const activeSite = useMemo(
     () => ({
@@ -212,8 +222,8 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
   }, [selectedDemoIdx, settings, activeSite]);
 
   const activeRegionMeta = useMemo(
-    () => IVORY_COAST_REGIONS.find((r) => r.name === selectedRegion) || IVORY_COAST_REGIONS[0],
-    [selectedRegion],
+    () => activeRegions.find((r) => r.name === selectedRegion) || activeRegions[0],
+    [activeRegions, selectedRegion],
   );
 
   const activeRegionMemberCount = useMemo(
@@ -359,7 +369,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
         <div className="space-y-1">
           <div className="text-xs font-medium text-slate-500">Couverture nationale</div>
           <div className="text-2xl font-bold text-[#111827] font-mono-tabular">
-            {IVORY_COAST_REGIONS.length} pôles
+            {activeRegions.length} pôles
           </div>
           <div className="text-xs text-[#0E7C3A] font-medium">
             Districts et régions couverts
@@ -568,6 +578,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
           <div className="lg:col-span-8">
             <NationalTerritorial3D
               members={members}
+              regions={activeRegions}
               selectedRegion={selectedRegion}
               onSelectRegion={setSelectedRegion}
             />
@@ -620,7 +631,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
 
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-slate-700">
-                  Sections syndicales répertoriées
+                  DRENA &amp; Sections syndicales répertoriées
                 </div>
                 <ul className="space-y-1 text-xs text-slate-600">
                   {activeRegionMeta.sections.map((sec) => (
@@ -631,6 +642,20 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
                   ))}
                 </ul>
               </div>
+
+              {activeRegionMeta.regionalOfficerName && (
+                <div className="p-2.5 rounded-lg bg-emerald-50/70 border border-emerald-200/80 text-xs">
+                  <div className="text-[11px] text-slate-500">Délégué régional</div>
+                  <div className="font-semibold text-slate-900">
+                    {activeRegionMeta.regionalOfficerName}
+                  </div>
+                  {activeRegionMeta.regionalOfficerPhone && (
+                    <div className="font-mono-tabular text-[11px] text-[#0E7C3A]">
+                      {activeRegionMeta.regionalOfficerPhone}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <button
@@ -655,6 +680,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
 interface SyndicatMissionsViewProps {
   settings: PlatformSettings | null;
   siteConfig: SiteShowcaseConfig | null;
+  regions?: RegionGeoNode[];
   structures: StructureUnit[];
   onNavigateSite: (section: SiteSectionId) => void;
 }
@@ -662,15 +688,23 @@ interface SyndicatMissionsViewProps {
 export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
   settings,
   siteConfig,
+  regions,
   structures,
   onNavigateSite,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const [regionFilter, setRegionFilter] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
 
+  useEffect(() => {
+    if (regionFilter !== 'ALL' && !activeRegions.some((r) => r.name === regionFilter)) {
+      setRegionFilter('ALL');
+    }
+  }, [activeRegions, regionFilter]);
+
   const filteredRegions = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return IVORY_COAST_REGIONS.filter((r) => {
+    return activeRegions.filter((r) => {
       if (regionFilter !== 'ALL' && r.name !== regionFilter) return false;
       if (!q) return true;
       return (
@@ -680,7 +714,7 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
         r.sections.some((s) => s.toLowerCase().includes(q))
       );
     });
-  }, [regionFilter, searchTerm]);
+  }, [activeRegions, regionFilter, searchTerm]);
 
   return (
     <div className="space-y-10 pt-2">
@@ -760,8 +794,8 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
             </h2>
             <p className="text-sm text-slate-600">
               {structures.length > 0
-                ? `${IVORY_COAST_REGIONS.length} pôles régionaux et ${structures.length} structures synchronisées`
-                : `${IVORY_COAST_REGIONS.length} pôles régionaux et leurs sections locales rattachées`}
+                ? `${activeRegions.length} pôles régionaux et ${structures.length} structures synchronisées`
+                : `${activeRegions.length} pôles régionaux et leurs DRENA / sections locales rattachées`}
             </p>
           </div>
 
@@ -771,7 +805,7 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
               <input
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Rechercher ville, section..."
+                placeholder="Rechercher ville, DRENA, section..."
                 className="pl-9 pr-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
               />
             </div>
@@ -781,8 +815,8 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
               onChange={(e) => setRegionFilter(e.target.value)}
               className="px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
             >
-              <option value="ALL">Toutes les régions ({IVORY_COAST_REGIONS.length})</option>
-              {IVORY_COAST_REGIONS.map((r) => (
+              <option value="ALL">Toutes les régions ({activeRegions.length})</option>
+              {activeRegions.map((r) => (
                 <option key={r.code} value={r.name}>
                   {r.name}
                 </option>
@@ -819,15 +853,28 @@ export const SyndicatMissionsView: React.FC<SyndicatMissionsViewProps> = ({
                   <strong>Départements :</strong> {reg.departments.join(', ')}
                 </div>
 
+                {reg.regionalOfficerName && (
+                  <div className="text-xs text-slate-700">
+                    <strong>Délégué régional :</strong> {reg.regionalOfficerName}
+                    {reg.regionalOfficerPhone ? ` (${reg.regionalOfficerPhone})` : ''}
+                  </div>
+                )}
+
                 <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-700">Sections locales :</div>
+                  <div className="text-xs font-semibold text-slate-700">DRENA / Sections locales :</div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                    {reg.sections.map((sec) => (
-                      <span key={sec} className="inline-flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-[#0E7C3A]" />
-                        {sec}
-                      </span>
-                    ))}
+                    {reg.sections.map((sec) => {
+                      const drenaOff = reg.drenaOfficers?.[sec];
+                      return (
+                        <span key={sec} className="inline-flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#0E7C3A]" />
+                          <span>
+                            {sec}
+                            {drenaOff?.name ? ` (${drenaOff.name})` : ''}
+                          </span>
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -872,6 +919,7 @@ interface PublicAdhesionViewProps {
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
   siteConfig: SiteShowcaseConfig | null;
+  regions?: RegionGeoNode[];
   memberCounter: PublicMemberCounter | null;
   signingIn: boolean;
   onSignIn: () => Promise<void>;
@@ -893,12 +941,14 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   currentUser,
   settings,
   siteConfig,
+  regions,
   memberCounter,
   signingIn,
   onSignIn,
   onNavigateSite,
   onOpenPlatformModule,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const initialDraft = useMemo(() => loadSavedDraft(), []);
 
   const [lastName, setLastName] = useState(initialDraft?.lastName || '');
@@ -908,12 +958,12 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [cniNumber, setCniNumber] = useState(initialDraft?.cniNumber || '');
   const [phone, setPhone] = useState(initialDraft?.phone || '');
   const [email, setEmail] = useState(initialDraft?.email || '');
-  const [region, setRegion] = useState(initialDraft?.region || IVORY_COAST_REGIONS[0].name);
+  const [region, setRegion] = useState(initialDraft?.region || activeRegions[0].name);
   const [department, setDepartment] = useState(
-    initialDraft?.department || IVORY_COAST_REGIONS[0].departments[0],
+    initialDraft?.department || activeRegions[0].departments[0],
   );
   const [section, setSection] = useState(
-    initialDraft?.section || IVORY_COAST_REGIONS[0].sections[0],
+    initialDraft?.section || activeRegions[0].sections[0],
   );
   const [establishment, setEstablishment] = useState(initialDraft?.establishment || '');
   const [staffCategory, setStaffCategory] = useState<StaffCategory>(
@@ -967,9 +1017,27 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   }, []);
 
   const selectedRegionMeta = useMemo(
-    () => IVORY_COAST_REGIONS.find((r) => r.name === region) || IVORY_COAST_REGIONS[0],
-    [region],
+    () => activeRegions.find((r) => r.name === region) || activeRegions[0],
+    [activeRegions, region],
   );
+
+  useEffect(() => {
+    if (activeRegions.length === 0) return;
+    const found = activeRegions.find((r) => r.name === region);
+    if (!found) {
+      const first = activeRegions[0];
+      setRegion(first.name);
+      setDepartment(first.departments[0] || first.capital);
+      setSection(first.sections[0] || `DRENA ${first.capital}`);
+      return;
+    }
+    if (found.departments.length > 0 && !found.departments.includes(department)) {
+      setDepartment(found.departments[0]);
+    }
+    if (found.sections.length > 0 && !found.sections.includes(section)) {
+      setSection(found.sections[0]);
+    }
+  }, [activeRegions, region, department, section]);
 
   // Save draft continuously so nothing is lost across Google authentication
   useEffect(() => {
@@ -1034,10 +1102,10 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
 
   const handleRegionChange = (nextReg: string) => {
     setRegion(nextReg);
-    const meta = IVORY_COAST_REGIONS.find((r) => r.name === nextReg);
+    const meta = activeRegions.find((r) => r.name === nextReg);
     if (meta) {
       setDepartment(meta.departments[0] || meta.capital);
-      setSection(meta.sections[0] || `Section ${meta.capital}`);
+      setSection(meta.sections[0] || `DRENA ${meta.capital}`);
     }
   };
 
@@ -1113,7 +1181,12 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         }
       }
 
-      const authorizedUids = await resolveAuthorizedUidsForRegion(region, actor.uid);
+      const authorizedUids = await resolveAuthorizedUidsForRegion(
+        region,
+        actor.uid,
+        [],
+        activeRegions,
+      );
 
       let prevReg = 0;
       let prevIssued = 0;
@@ -1523,7 +1596,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
                 onChange={(e) => handleRegionChange(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
               >
-                {IVORY_COAST_REGIONS.map((r) => (
+                {activeRegions.map((r) => (
                   <option key={r.code} value={r.name}>
                     {r.name}
                   </option>

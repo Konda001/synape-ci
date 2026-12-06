@@ -1,17 +1,28 @@
 import React from 'react';
 import { Download } from 'lucide-react';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
-import { CotisationRecord, MemberDossier, StaffCategory } from '../../types/synapeci';
+import {
+  CotisationRecord,
+  MemberDossier,
+  RegionGeoNode,
+  StaffCategory,
+} from '../../types/synapeci';
 
 interface StatistiquesViewProps {
   members: MemberDossier[];
   cotisations: CotisationRecord[];
+  regions?: RegionGeoNode[];
 }
 
-export const StatistiquesView: React.FC<StatistiquesViewProps> = ({ members, cotisations }) => {
+export const StatistiquesView: React.FC<StatistiquesViewProps> = ({
+  members,
+  cotisations,
+  regions,
+}) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const total = members.length || 1;
 
-  const byRegion = IVORY_COAST_REGIONS.map((r) => {
+  const byRegion = activeRegions.map((r) => {
     const list = members.filter((m) => m.region === r.name);
     return {
       name: r.name,
@@ -105,7 +116,7 @@ export const StatistiquesView: React.FC<StatistiquesViewProps> = ({ members, cot
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs text-slate-500">Régions couvertes</div>
           <div className="text-2xl font-bold text-slate-900 font-mono-tabular mt-1">
-            {byRegion.filter((r) => r.total > 0).length} / {IVORY_COAST_REGIONS.length}
+            {byRegion.filter((r) => r.total > 0).length} / {activeRegions.length}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">

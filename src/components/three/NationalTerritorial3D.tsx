@@ -10,15 +10,24 @@ import { detectHardwareWebGL, markWebGLFallback } from './webglSupport';
 
 interface NationalTerritorial3DProps {
   members: MemberDossier[];
+  regions?: RegionGeoNode[];
   selectedRegion: string;
   onSelectRegion: (regionName: string) => void;
 }
 
 export const NationalTerritorial3D: React.FC<NationalTerritorial3DProps> = ({
   members,
+  regions,
   selectedRegion,
   onSelectRegion,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
+  const regionsSignature = activeRegions
+    .map((r) => `${r.code}:${r.name}:${r.coords3d.join(',')}`)
+    .join('|');
+  const activeRegionsRef = useRef<RegionGeoNode[]>(activeRegions);
+  activeRegionsRef.current = activeRegions;
+
   const mountRef = useRef<HTMLDivElement>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [autoOrbit, setAutoOrbit] = useState(true);
@@ -43,7 +52,7 @@ export const NationalTerritorial3D: React.FC<NationalTerritorial3DProps> = ({
 
   // Compute counts per region
   const counts: Record<string, number> = {};
-  for (const r of IVORY_COAST_REGIONS) counts[r.name] = 0;
+  for (const r of activeRegions) counts[r.name] = 0;
   for (const m of members) {
     counts[m.region] = (counts[m.region] || 0) + 1;
   }
@@ -269,9 +278,10 @@ export const NationalTerritorial3D: React.FC<NationalTerritorial3DProps> = ({
           baseHeight: number;
         }[] = [];
 
-        const abidjanNode = IVORY_COAST_REGIONS[0];
+        const sceneRegions = activeRegionsRef.current;
+        const abidjanNode = sceneRegions[0];
 
-        IVORY_COAST_REGIONS.forEach((reg, idx) => {
+        sceneRegions.forEach((reg, idx) => {
           const [rx, rz] = reg.coords3d;
           const nodeGroup = new THREE.Group();
           nodeGroup.position.set(rx, 0.22, rz);
@@ -522,7 +532,7 @@ export const NationalTerritorial3D: React.FC<NationalTerritorial3DProps> = ({
       if (initRafId) cancelAnimationFrame(initRafId);
       cleanupResources();
     };
-  }, [webglFailed]);
+  }, [webglFailed, regionsSignature]);
 
   const resetCamera = () => {
     if (cameraRef.current && controlsRef.current) {
@@ -543,7 +553,7 @@ export const NationalTerritorial3D: React.FC<NationalTerritorial3DProps> = ({
           <h3 className="text-base font-semibold mt-0.5">{selectedRegion}</h3>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 overflow-y-auto py-2">
-          {IVORY_COAST_REGIONS.map((r) => (
+          {activeRegions.map((r) => (
             <button
               key={r.code}
               type="button"

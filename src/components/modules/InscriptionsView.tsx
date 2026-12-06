@@ -28,6 +28,7 @@ import {
   MemberDossier,
   PlatformSettings,
   PublicMemberCounter,
+  RegionGeoNode,
   resolveMatriculePrefix,
   StaffCategory,
   UserAccount,
@@ -38,6 +39,7 @@ import { PortraitSelectorField } from '../ui/PortraitSelectorField';
 interface InscriptionsViewProps {
   members: MemberDossier[];
   cardRequests: CardRequest[];
+  regions?: RegionGeoNode[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
   memberCounter?: PublicMemberCounter | null;
@@ -47,20 +49,22 @@ interface InscriptionsViewProps {
 export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   members,
   cardRequests,
+  regions,
   currentUser,
   settings,
   memberCounter,
   firebaseEmail,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const isRegionLocked =
     currentUser?.role === 'responsable_regional' || currentUser?.role === 'responsable_section';
   const isSectionLocked = currentUser?.role === 'responsable_section';
   const defaultRegion =
     isRegionLocked && currentUser?.assignedRegion
       ? currentUser.assignedRegion
-      : IVORY_COAST_REGIONS[0].name;
+      : activeRegions[0].name;
   const defaultRegionMeta =
-    IVORY_COAST_REGIONS.find((r) => r.name === defaultRegion) || IVORY_COAST_REGIONS[0];
+    activeRegions.find((r) => r.name === defaultRegion) || activeRegions[0];
 
   const [subTab, setSubTab] = useState<'queue' | 'new'>('queue');
   const [firstName, setFirstName] = useState('');
@@ -125,9 +129,50 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const nextSeq5 = String(nextSeqNumber).padStart(5, '0');
 
   const selectedRegionMeta = useMemo(
-    () => IVORY_COAST_REGIONS.find((r) => r.name === region) || IVORY_COAST_REGIONS[0],
-    [region],
+    () => activeRegions.find((r) => r.name === region) || activeRegions[0],
+    [activeRegions, region],
   );
+
+  useEffect(() => {
+    if (activeRegions.length === 0) return;
+    if (isRegionLocked && currentUser?.assignedRegion) {
+      const assignedMeta = activeRegions.find((r) => r.name === currentUser.assignedRegion);
+      if (assignedMeta && region !== assignedMeta.name) {
+        setRegion(assignedMeta.name);
+        setDepartment(assignedMeta.departments[0] || assignedMeta.capital);
+        if (!isSectionLocked) {
+          setSection(assignedMeta.sections[0] || `DRENA ${assignedMeta.capital}`);
+        }
+      }
+      if (isSectionLocked && currentUser?.assignedSection && section !== currentUser.assignedSection) {
+        setSection(currentUser.assignedSection);
+      }
+      return;
+    }
+    const found = activeRegions.find((r) => r.name === region);
+    if (!found) {
+      const first = activeRegions[0];
+      setRegion(first.name);
+      setDepartment(first.departments[0] || first.capital);
+      setSection(first.sections[0] || `DRENA ${first.capital}`);
+      return;
+    }
+    if (found.departments.length > 0 && !found.departments.includes(department)) {
+      setDepartment(found.departments[0]);
+    }
+    if (!isSectionLocked && found.sections.length > 0 && !found.sections.includes(section)) {
+      setSection(found.sections[0]);
+    }
+  }, [
+    activeRegions,
+    region,
+    department,
+    section,
+    isRegionLocked,
+    isSectionLocked,
+    currentUser?.assignedRegion,
+    currentUser?.assignedSection,
+  ]);
 
   // Real-time anti-duplicate check
   const duplicateMatch = useMemo(() => {
@@ -156,10 +201,10 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
   const handleRegionChange = (nextReg: string) => {
     setRegion(nextReg);
-    const meta = IVORY_COAST_REGIONS.find((r) => r.name === nextReg);
+    const meta = activeRegions.find((r) => r.name === nextReg);
     if (meta) {
       setDepartment(meta.departments[0] || meta.capital);
-      setSection(meta.sections[0] || `Section ${meta.capital}`);
+      setSection(meta.sections[0] || `DRENA ${meta.capital}`);
     }
   };
 
@@ -206,7 +251,12 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         }
       }
 
-      const authorizedUids = await resolveAuthorizedUidsForRegion(region, currentUser.uid);
+      const authorizedUids = await resolveAuthorizedUidsForRegion(
+        region,
+        currentUser.uid,
+        [],
+        activeRegions,
+      );
 
       let prevReg = 0;
       let prevIssued = 0;
@@ -367,6 +417,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         member.region,
         member.createdBy,
         member.authorizedUids,
+        activeRegions,
       );
 
       const assignedSeq = extractMatriculeSequenceNumber(matricule) ?? prevSeq + 1;
@@ -720,7 +771,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 onChange={(e) => handleRegionChange(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg disabled:bg-slate-50"
               >
-                {IVORY_COAST_REGIONS.map((r) => (
+                {activeRegions.map((r) => (
                   <option key={r.code} value={r.name}>
                     {r.name}
                   </option>

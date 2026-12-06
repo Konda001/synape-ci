@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Download,
   Eye,
@@ -33,6 +33,7 @@ import {
   MemberDossier,
   MemberStatus,
   PlatformSettings,
+  RegionGeoNode,
   resolveMatriculePrefix,
   SiteShowcaseConfig,
   UserAccount,
@@ -42,6 +43,7 @@ import { MemberCard3D } from '../three/MemberCard3D';
 
 interface MembersViewProps {
   members: MemberDossier[];
+  regions?: RegionGeoNode[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
   siteConfig: SiteShowcaseConfig | null;
@@ -50,14 +52,22 @@ interface MembersViewProps {
 
 export const MembersView: React.FC<MembersViewProps> = ({
   members,
+  regions,
   currentUser,
   settings,
   siteConfig,
   firebaseEmail,
 }) => {
+  const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const [search, setSearch] = useState('');
   const [regionFilter, setRegionFilter] = useState('TOUTES');
   const [statusFilter, setStatusFilter] = useState<'TOUS' | MemberStatus>('TOUS');
+
+  useEffect(() => {
+    if (regionFilter !== 'TOUTES' && !activeRegions.some((r) => r.name === regionFilter)) {
+      setRegionFilter('TOUTES');
+    }
+  }, [activeRegions, regionFilter]);
   const [selectedMember, setSelectedMember] = useState<MemberDossier | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [exportingCard, setExportingCard] = useState<'pdf' | 'png' | null>(null);
@@ -301,7 +311,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
             className="px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg text-slate-700 disabled:bg-slate-50"
           >
             <option value="TOUTES">Toutes les régions</option>
-            {IVORY_COAST_REGIONS.map((r) => (
+            {activeRegions.map((r) => (
               <option key={r.code} value={r.name}>
                 {r.name}
               </option>

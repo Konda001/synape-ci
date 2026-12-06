@@ -1,4 +1,4 @@
-import { RegionGeoNode } from '../types/synapeci';
+import { DrenaOfficerAssignment, RegionGeoNode, RegionsConfig } from '../types/synapeci';
 import { resolveAssetUrl } from '../lib/assetUrl';
 
 export const SECRETARY_GENERAL_EMAIL = 'synape.ci2025@gmail.com';
@@ -101,6 +101,118 @@ export const IVORY_COAST_REGIONS: RegionGeoNode[] = [
     coords3d: [2.15, -1.2],
   },
 ];
+
+export function computeDefaultRegionCoords3d(index: number): [number, number] {
+  const angle = (index * 2.39996) % (Math.PI * 2);
+  const radius = Math.min(2.15, 0.75 + (index % 7) * 0.22);
+  const x = Number((Math.cos(angle) * radius).toFixed(2));
+  const z = Number((Math.sin(angle) * radius).toFixed(2));
+  return [x, z];
+}
+
+export function sanitizeRegionsForFirestore(regions: RegionGeoNode[]): RegionGeoNode[] {
+  const cleaned: RegionGeoNode[] = [];
+  for (let i = 0; i < regions.length && i < 60; i++) {
+    const r = regions[i];
+    const name = (r.name || '').trim().slice(0, 80);
+    if (name.length < 2) continue;
+    const capital = ((r.capital || '').trim() || name).slice(0, 80);
+    const rawCode = (r.code || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 16);
+    const code =
+      rawCode.length >= 2
+        ? rawCode
+        : (
+            name
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .replace(/[^a-zA-Z0-9]/g, '')
+              .toUpperCase()
+              .slice(0, 4) || `RG${i + 1}`
+          ).padEnd(2, 'X');
+
+    const departments = Array.from(
+      new Set(
+        (Array.isArray(r.departments) ? r.departments : [])
+          .map((d) => String(d || '').trim().slice(0, 80))
+          .filter((d) => d.length >= 2),
+      ),
+    ).slice(0, 40);
+    if (departments.length === 0) departments.push(capital);
+
+    const sections = Array.from(
+      new Set(
+        (Array.isArray(r.sections) ? r.sections : [])
+          .map((s) => String(s || '').trim().slice(0, 80))
+          .filter((s) => s.length >= 2),
+      ),
+    ).slice(0, 40);
+    if (sections.length === 0) sections.push(`DRENA ${capital}`);
+
+    const rawCoords = Array.isArray(r.coords3d) && r.coords3d.length === 2 ? r.coords3d : null;
+    const cx =
+      rawCoords && typeof rawCoords[0] === 'number' && Number.isFinite(rawCoords[0])
+        ? Math.max(-2.5, Math.min(2.5, Number(rawCoords[0].toFixed(2))))
+        : computeDefaultRegionCoords3d(i)[0];
+    const cz =
+      rawCoords && typeof rawCoords[1] === 'number' && Number.isFinite(rawCoords[1])
+        ? Math.max(-2.4, Math.min(2.4, Number(rawCoords[1].toFixed(2))))
+        : computeDefaultRegionCoords3d(i)[1];
+
+    const node: RegionGeoNode = {
+      code,
+      name,
+      capital: capital.length >= 2 ? capital : name,
+      departments,
+      sections,
+      coords3d: [cx, cz],
+    };
+
+    if (typeof r.regionalOfficerName === 'string' && r.regionalOfficerName.trim()) {
+      node.regionalOfficerName = r.regionalOfficerName.trim().slice(0, 120);
+    }
+    if (typeof r.regionalOfficerPhone === 'string' && r.regionalOfficerPhone.trim()) {
+      node.regionalOfficerPhone = r.regionalOfficerPhone.trim().slice(0, 40);
+    }
+    if (typeof r.regionalOfficerUid === 'string' && r.regionalOfficerUid.trim()) {
+      node.regionalOfficerUid = r.regionalOfficerUid.trim().slice(0, 128);
+    }
+    if (r.drenaOfficers && typeof r.drenaOfficers === 'object') {
+      const cleanOfficers: Record<string, DrenaOfficerAssignment> = {};
+      for (const sec of sections) {
+        const entry = r.drenaOfficers[sec];
+        if (entry && typeof entry.name === 'string' && entry.name.trim()) {
+          const item: DrenaOfficerAssignment = {
+            name: entry.name.trim().slice(0, 120),
+          };
+          if (typeof entry.phone === 'string' && entry.phone.trim()) {
+            item.phone = entry.phone.trim().slice(0, 40);
+          }
+          if (typeof entry.uid === 'string' && entry.uid.trim()) {
+            item.uid = entry.uid.trim().slice(0, 128);
+          }
+          cleanOfficers[sec] = item;
+        }
+      }
+      if (Object.keys(cleanOfficers).length > 0) {
+        node.drenaOfficers = cleanOfficers;
+      }
+    }
+
+    cleaned.push(node);
+  }
+  return cleaned.length > 0 ? cleaned : IVORY_COAST_REGIONS;
+}
+
+export function resolveActiveRegions(regionsConfig?: RegionsConfig | null): RegionGeoNode[] {
+  if (!regionsConfig || !Array.isArray(regionsConfig.regions) || regionsConfig.regions.length === 0) {
+    return IVORY_COAST_REGIONS;
+  }
+  return sanitizeRegionsForFirestore(regionsConfig.regions);
+}
 
 export const PUBLIC_DEMO_VERIFICATION_CARDS = [
   {

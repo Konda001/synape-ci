@@ -5,7 +5,11 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { buildCniLockKey } from './memberFirebaseHelpers';
-import { EDUCATOR_PORTRAITS } from '../data/ivoryCoastRegions';
+import {
+  EDUCATOR_PORTRAITS,
+  IVORY_COAST_REGIONS,
+  sanitizeRegionsForFirestore,
+} from '../data/ivoryCoastRegions';
 import { DEFAULT_SITE_SHOWCASE_CONFIG } from '../data/unionContent';
 
 export async function seedNationalRegistry(uid: string, actorName: string): Promise<void> {
@@ -33,6 +37,14 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
   // 1b. Public Site Showcase Configuration
   batch.set(doc(db, 'site_config', 'showcase'), {
     ...DEFAULT_SITE_SHOWCASE_CONFIG,
+    updatedBy: uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  // 1c. National Regions & DRENA Directory
+  batch.set(doc(db, 'regions_config', 'national'), {
+    id: 'national',
+    regions: sanitizeRegionsForFirestore(IVORY_COAST_REGIONS),
     updatedBy: uid,
     updatedAt: serverTimestamp(),
   });

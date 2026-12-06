@@ -1064,6 +1064,33 @@
         }
       },
       "required": ["id", "registeredCount", "issuedCount", "lastSequence", "updatedAt"]
+    },
+    "RegionsConfig": {
+      "title": "RegionsConfig",
+      "description": "Répertoire national des régions, DRENA/sections syndicales et responsables territoriaux configuré par le Secrétaire Général National.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "regions": {
+          "type": "array"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "regions", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -1118,6 +1145,10 @@
     "/public_stats/{statId}": {
       "schema": { "$ref": "#/entities/PublicMemberCounter" },
       "description": "Compteur public temps réel sans PII des inscriptions et séquences matricule."
+    },
+    "/regions_config/{configId}": {
+      "schema": { "$ref": "#/entities/RegionsConfig" },
+      "description": "Répertoire dynamique national des régions, DRENA/sections et responsables désignés."
     }
   }
 }
