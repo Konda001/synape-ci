@@ -548,7 +548,7 @@ async function renderBackCanvas(
   ctx.textAlign = 'right';
   ctx.fillStyle = isRevoked ? '#DC2626' : '#0E7C3A';
   ctx.font = '700 24px "JetBrains Mono", monospace';
-  ctx.fillText(isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE', 964, 366);
+  ctx.fillText(isRevoked ? 'TITRE RÉVOQUÉ' : 'VALIDITE', 964, 366);
   ctx.fillStyle = '#475569';
   ctx.font = '500 22px "JetBrains Mono", monospace';
   ctx.fillText(`Dél. ${issuedAt}`, 964, 408);

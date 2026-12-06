@@ -24,7 +24,6 @@ import {
   computeTeachingSeniorityLabel,
   extractMatriculeSequenceNumber,
   extractTeachingStartYear2,
-  formatRegistrationDateCode,
   MemberDossier,
   PlatformSettings,
   PublicMemberCounter,
@@ -868,7 +867,6 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 Prochain numéro prévisionnel (actualisé toutes les 10 s) :{' '}
                 <span className="font-mono-tabular font-semibold text-[#0E7C3A]">
                   {resolveMatriculePrefix(settings?.matriculePrefix)}-
-                  {formatRegistrationDateCode(new Date())}-
                   {teachingStartDate.trim() ? extractTeachingStartYear2(teachingStartDate) : 'AA'}-
                   {nextSeq5}
                 </span>

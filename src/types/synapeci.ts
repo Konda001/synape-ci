@@ -557,17 +557,18 @@ export function computeTeachingSeniorityLabel(teachingStartDate?: string | null)
 
 /**
  * Extracts the 5-digit sequential registration number from any SYNAPE-CI matricule format:
- *   - SYNAPE-CI-261206-14-00001   -> 1   (format actuel : YYMMDD + AA début + XXXXX)
- *   - SYNAPE-CI-261205-00101-2014 -> 101 (format précédent)
+ *   - SYNAPE-CI-14-00001          -> 1   (format actuel : indicatif + AA début + XXXXX)
+ *   - SYNAPE-CI-261206-14-00001   -> 1   (format précédent avec date d'enregistrement)
+ *   - SYNAPE-CI-261205-00101-2014 -> 101 (format historique intermédiaire)
  *   - SYN-CI-2026-000101          -> 101 (format historique)
  */
 export function extractMatriculeSequenceNumber(matricule?: string | null): number | null {
   const clean = (matricule || '').trim().toUpperCase();
   if (!clean) return null;
 
-  const newFormatMatch = /-\d{6}-\d{2}-(\d{5})$/.exec(clean);
-  if (newFormatMatch) {
-    const n = Number(newFormatMatch[1]);
+  const currentOrPrevMatch = /-\d{2}-(\d{5})$/.exec(clean);
+  if (currentOrPrevMatch) {
+    const n = Number(currentOrPrevMatch[1]);
     return Number.isFinite(n) && n > 0 ? n : null;
   }
 
@@ -604,9 +605,9 @@ export function computeNextSequentialMemberNumber(
 }
 
 /**
- * Builds an official SYNAPE-CI matricule with 4 structured blocks:
- *   <PREFIX>-<YYMMDD>-<TEACHING_YY>-<SEQ5>
- *   e.g. SYNAPE-CI-261206-14-00001
+ * Builds an official SYNAPE-CI matricule with 3 structured blocks:
+ *   <PREFIX>-<TEACHING_YY>-<SEQ5>
+ *   e.g. SYNAPE-CI-14-00001
  */
 export function buildMemberMatricule(
   prefix: string,
@@ -616,7 +617,6 @@ export function buildMemberMatricule(
   minCounter = 0,
 ): string {
   const cleanPrefix = resolveMatriculePrefix(prefix);
-  const regDateCode = formatRegistrationDateCode(registrationDate);
   const regJsDate = toJsDate(registrationDate) || new Date();
   const teachingYear2 = extractTeachingStartYear2(teachingStartDate, regJsDate.getFullYear());
   const existingSet = new Set<string>();
@@ -627,14 +627,14 @@ export function buildMemberMatricule(
   let seq = computeNextSequentialMemberNumber(existingMatricules, minCounter);
   for (let attempt = 0; attempt < 1000; attempt++) {
     const seq5 = String(seq).padStart(5, '0');
-    const candidate = `${cleanPrefix}-${regDateCode}-${teachingYear2}-${seq5}`;
+    const candidate = `${cleanPrefix}-${teachingYear2}-${seq5}`;
     if (!existingSet.has(candidate)) {
       return candidate;
     }
     seq += 1;
   }
   const fallbackSeq5 = String((Date.now() % 99999) + 1).padStart(5, '0');
-  return `${cleanPrefix}-${regDateCode}-${teachingYear2}-${fallbackSeq5}`;
+  return `${cleanPrefix}-${teachingYear2}-${fallbackSeq5}`;
 }
 
 export function matriculeMatchesTeachingYear(
@@ -645,16 +645,14 @@ export function matriculeMatchesTeachingYear(
   const cleanMat = (matricule || '').trim().toUpperCase();
   if (!cleanMat) return true;
   const cleanPrefix = resolveMatriculePrefix(expectedPrefix);
-  if (!cleanMat.startsWith(`${cleanPrefix}-`)) {
-    return false;
-  }
+  const escapedPrefix = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const trimmedDate = (teachingStartDate || '').trim();
   const match = /\b(19\d{2}|20\d{2})\b/.exec(trimmedDate);
   if (match) {
     const teachingYear2 = match[1].slice(-2);
-    return new RegExp(`-\\d{6}-${teachingYear2}-\\d{5}$`).test(cleanMat);
+    return new RegExp(`^${escapedPrefix}-${teachingYear2}-\\d{5}$`).test(cleanMat);
   }
-  return /-\d{6}-\d{2}-\d{5}$/.test(cleanMat);
+  return new RegExp(`^${escapedPrefix}-\\d{2}-\\d{5}$`).test(cleanMat);
 }
 
 export function convertMatriculeWithTeachingYear(
@@ -667,7 +665,6 @@ export function convertMatriculeWithTeachingYear(
 ): string {
   const cleanOld = (oldMatricule || '').trim().toUpperCase();
   const cleanPrefix = resolveMatriculePrefix(prefix);
-  const regDateCode = formatRegistrationDateCode(registrationDate);
   const regJsDate = toJsDate(registrationDate) || new Date();
   const teachingYear2 = extractTeachingStartYear2(teachingStartDate, regJsDate.getFullYear());
 
@@ -680,7 +677,7 @@ export function convertMatriculeWithTeachingYear(
   const existingSeq = extractMatriculeSequenceNumber(cleanOld);
   if (existingSeq !== null) {
     const seq5 = String(existingSeq).padStart(5, '0');
-    const candidate = `${cleanPrefix}-${regDateCode}-${teachingYear2}-${seq5}`;
+    const candidate = `${cleanPrefix}-${teachingYear2}-${seq5}`;
     if (!existingSet.has(candidate)) {
       return candidate;
     }

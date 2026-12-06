@@ -382,7 +382,7 @@ export const CardBackFace: React.FC<CardFaceProps> = ({
 
           <div className="text-right text-[9.5px] space-y-0.5 shrink-0">
             <div className={`font-mono font-bold text-[10px] ${isRevoked ? 'text-red-600' : 'text-[#0E7C3A]'}`}>
-              {isRevoked ? 'TITRE RÉVOQUÉ' : 'CARTE VALIDE'}
+              {isRevoked ? 'TITRE RÉVOQUÉ' : 'VALIDITE'}
             </div>
             <div className="font-mono-tabular text-slate-600">
               Dél. {issuedAt}

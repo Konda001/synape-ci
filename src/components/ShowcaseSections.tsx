@@ -51,7 +51,6 @@ import {
   computeCardExpiryDate,
   computeNextSequentialMemberNumber,
   extractTeachingStartYear2,
-  formatRegistrationDateCode,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -188,7 +187,6 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
 }) => {
   const activeRegions = regions && regions.length > 0 ? regions : IVORY_COAST_REGIONS;
   const [selectedRegion, setSelectedRegion] = useState(activeRegions[0].name);
-  const [selectedDemoIdx, setSelectedDemoIdx] = useState(0);
 
   useEffect(() => {
     if (activeRegions.length > 0 && !activeRegions.some((r) => r.name === selectedRegion)) {
@@ -205,7 +203,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
   );
 
   const demoCard = useMemo(() => {
-    const base = PUBLIC_DEMO_VERIFICATION_CARDS[selectedDemoIdx] || PUBLIC_DEMO_VERIFICATION_CARDS[0];
+    const base = PUBLIC_DEMO_VERIFICATION_CARDS[0];
     return {
       ...base,
       expiresAt: computeCardExpiryDate(base.issuedAt, settings?.cardValidityYears ?? 3),
@@ -219,7 +217,7 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
       unionName: settings?.unionName,
       acronym: settings?.acronym,
     };
-  }, [selectedDemoIdx, settings, activeSite]);
+  }, [settings, activeSite]);
 
   const activeRegionMeta = useMemo(
     () => activeRegions.find((r) => r.name === selectedRegion) || activeRegions[0],
@@ -342,22 +340,9 @@ export const VitrineHomeView: React.FC<VitrineHomeViewProps> = ({
             <div className="text-xs font-semibold text-slate-700">
               Carte officielle CR80 — Aperçu 3D recto-verso
             </div>
-            <div className="flex items-center gap-1.5">
-              {PUBLIC_DEMO_VERIFICATION_CARDS.slice(0, 2).map((c, idx) => (
-                <button
-                  key={c.qrToken}
-                  type="button"
-                  onClick={() => setSelectedDemoIdx(idx)}
-                  className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
-                    selectedDemoIdx === idx
-                      ? 'bg-[#111827] text-white border-[#111827]'
-                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  Spécimen {idx + 1}
-                </button>
-              ))}
-            </div>
+            <span className="px-2.5 py-1 text-[11px] font-medium rounded-md border bg-[#111827] text-white border-[#111827]">
+              Spécimen officiel
+            </span>
           </div>
 
           <MemberCard3D data={demoCard} />
@@ -1344,7 +1329,6 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const liveCardPreview = useMemo(() => {
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const currentYear = new Date().getFullYear();
-    const regDateCode = formatRegistrationDateCode(new Date());
     const teachingYear2 = teachingStartDate.trim()
       ? extractTeachingStartYear2(teachingStartDate, currentYear)
       : 'AA';
@@ -1353,7 +1337,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     return {
       matricule: submittedDossierId
         ? 'EN ATTENTE DE VALIDATION'
-        : `${prefix}-${regDateCode}-${teachingYear2}-${nextSeq5}`,
+        : `${prefix}-${teachingYear2}-${nextSeq5}`,
       fullName: `${previewLastName} ${previewFirstName}`,
       lastName: previewLastName,
       firstName: previewFirstName,
@@ -1777,10 +1761,10 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             <p className="text-xs text-slate-500">
               Votre numéro matricule figurant au verso suit la structure{' '}
               <span className="font-mono-tabular font-semibold text-slate-700">
-                {resolveMatriculePrefix(settings?.matriculePrefix)}-AAMMJJ-AA-XXXXX
+                {resolveMatriculePrefix(settings?.matriculePrefix)}-AA-XXXXX
               </span>{' '}
-              (indicatif, date d&apos;inscription, 2 derniers chiffres de l&apos;année de début
-              d&apos;enseignement et bloc d&apos;inscrits{' '}
+              (indicatif, 2 derniers chiffres de l&apos;année de début d&apos;enseignement et bloc
+              d&apos;inscrits{' '}
               <strong className="font-mono-tabular text-[#0E7C3A]">#{nextSeq5}</strong> actualisé
               automatiquement toutes les 10 secondes).
             </p>
