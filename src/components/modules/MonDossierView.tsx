@@ -10,8 +10,8 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
-import { db, withFirestoreRetry } from '../../lib/firebase';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { auth, db, withFirestoreRetry } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   findOpenCardRequestForMember,
@@ -288,7 +288,10 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
   };
 
   const handleSubmitCardRequest = async (member: MemberDossier) => {
-    if (!currentUser) {
+    const firebaseAuthUser = auth.currentUser;
+    const activeUid = firebaseAuthUser?.uid || currentUser?.uid || '';
+
+    if (!currentUser || !activeUid) {
       const msg = 'Votre session a expiré. Veuillez vous reconnecter pour envoyer la demande.';
       setFeedback({ type: 'err', text: msg });
       setScreenNotification({
@@ -368,8 +371,9 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
       EDUCATOR_PORTRAITS.maleSenior,
     );
     const safeSignature = sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl);
+    const rawFullName = `${member.lastName} ${member.firstName}`.trim();
     const safeFullName =
-      `${member.lastName} ${member.firstName}`.trim().slice(0, 160) || 'Membre SYNAPE-CI';
+      (rawFullName.length >= 2 ? rawFullName : 'Membre SYNAPE-CI').slice(0, 160);
     const safeEstablishment =
       (member.establishment || '').trim().length >= 2
         ? member.establishment.trim().slice(0, 140)
@@ -378,44 +382,86 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
       (member.functionTitle || '').trim().length >= 2
         ? member.functionTitle.trim().slice(0, 80)
         : 'Personnel éducatif';
-    const safeMatricule = (member.matricule || '').slice(0, 40);
     const safeActorName =
       (currentUser.displayName || currentUser.email || 'Adhérent').trim().slice(0, 120) ||
       'Adhérent SYNAPE-CI';
+    const safeActorRole =
+      (currentUser.role || 'membre').trim().length >= 2
+        ? (currentUser.role || 'membre').trim().slice(0, 60)
+        : 'membre';
 
     try {
-      const authorizedUids = await resolveAuthorizedUidsForRegion(
-        member.region,
-        currentUser.uid,
-        Array.isArray(member.authorizedUids) ? member.authorizedUids : [],
+      let liveMember = member;
+      try {
+        const liveSnap = await getDoc(doc(db, 'members', member.id));
+        if (liveSnap.exists()) {
+          liveMember = liveSnap.data() as MemberDossier;
+        }
+      } catch {
+        // Fallback to snapshot member in memory if single-doc read fails
+      }
+
+      if (liveMember.status === 'rejete' || liveMember.status === 'radie' || liveMember.status === 'suspendu') {
+        const msg =
+          liveMember.status === 'rejete'
+            ? "Votre dossier d'adhésion a été rejeté. Corrigez et resoumettez d'abord votre dossier avant d'envoyer une demande de carte."
+            : "Votre statut syndical ne permet pas l'émission d'une carte. Contactez votre délégation régionale.";
+        setFeedback({ type: 'err', text: msg });
+        setScreenNotification({
+          type: 'error',
+          title: liveMember.status === 'rejete' ? 'Dossier rejeté à corriger' : 'Demande non autorisée',
+          message: msg,
+        });
+        setBusyId(null);
+        return;
+      }
+
+      const authMatricule = (liveMember.matricule || '').slice(0, 40);
+      const authRegion = (liveMember.region || '').slice(0, 80);
+      const authSection = (liveMember.section || '').slice(0, 80);
+
+      const resolvedUids = await resolveAuthorizedUidsForRegion(
+        authRegion,
+        activeUid,
+        Array.isArray(liveMember.authorizedUids) ? liveMember.authorizedUids : [],
         activeRegions,
       );
+      const authorizedUids = [
+        activeUid,
+        ...resolvedUids.filter((id) => typeof id === 'string' && id.trim() && id !== activeUid),
+      ].slice(0, 20);
 
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'card_requests', requestId), {
-        id: requestId,
-        memberId: member.id,
-        matricule: safeMatricule,
-        fullName: safeFullName,
-        region: member.region,
-        section: member.section,
-        establishment: safeEstablishment,
-        functionTitle: safeFunctionTitle,
-        photoUrl: safePhoto,
-        memberSignatureUrl: safeSignature,
-        cardTemplate: requestTemplate,
-        requestType,
-        status: 'en_attente',
-        notes: requestNotes.trim().slice(0, 300),
-        rejectionReason: '',
-        requestedBy: currentUser.uid,
-        authorizedUids,
-        processedBy: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      // 1. Primary write: create the card request document cleanly on its own
+      await withFirestoreRetry(() =>
+        setDoc(doc(db, 'card_requests', requestId), {
+          id: requestId,
+          memberId: liveMember.id,
+          matricule: authMatricule,
+          fullName: safeFullName,
+          region: authRegion,
+          section: authSection,
+          establishment: safeEstablishment,
+          functionTitle: safeFunctionTitle,
+          photoUrl: safePhoto,
+          memberSignatureUrl: safeSignature,
+          cardTemplate: requestTemplate,
+          requestType,
+          status: 'en_attente',
+          notes: requestNotes.trim().slice(0, 300),
+          rejectionReason: '',
+          requestedBy: activeUid,
+          authorizedUids,
+          processedBy: '',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      );
 
-      if (member.status === 'en_attente') {
+      // 2. Best-effort secondary writes (never block the user's card request)
+      if (
+        member.status === 'en_attente' &&
+        (notifyPhone !== member.phone || notifyEmail !== member.email)
+      ) {
         const pendingMemberPatch: Record<string, unknown> = {
           cardTemplate: requestTemplate,
           cardRequested: true,
@@ -428,17 +474,12 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
         if (notifyEmail !== member.email) {
           pendingMemberPatch.email = notifyEmail;
         }
-        batch.update(doc(db, 'members', member.id), pendingMemberPatch);
-      } else {
-        // Active member: strictly update only allowed card fields in firestore.rules
-        batch.update(doc(db, 'members', member.id), {
-          cardTemplate: requestTemplate,
-          cardRequested: true,
-          updatedAt: serverTimestamp(),
+        await updateDoc(doc(db, 'members', member.id), pendingMemberPatch).catch((err) => {
+          console.warn('Non-blocking member contact sync skipped:', err);
         });
       }
 
-      batch.set(doc(db, 'audit_logs', logId), {
+      await setDoc(doc(db, 'audit_logs', logId), {
         id: logId,
         action: 'DEMANDE_CARTE_MEMBRE',
         targetType: 'carte',
@@ -447,14 +488,15 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
           0,
           300,
         ),
-        actorUid: currentUser.uid,
+        actorUid: activeUid,
         actorName: safeActorName.length >= 2 ? safeActorName : 'Adhérent SYNAPE-CI',
-        actorRole: currentUser.role,
-        region: member.region,
+        actorRole: safeActorRole,
+        region: authRegion,
         createdAt: serverTimestamp(),
+      }).catch((err) => {
+        console.warn('Non-blocking audit log skipped:', err);
       });
 
-      await withFirestoreRetry(() => batch.commit());
       setRequestModalMemberId(null);
       setRequestNotes('');
 
@@ -465,9 +507,9 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
         memberPhone: notifyPhone,
         requestType,
         requestTypeLabel: REQUEST_TYPE_LABELS[requestType],
-        matricule: safeMatricule,
-        region: member.region,
-        section: member.section,
+        matricule: authMatricule,
+        region: authRegion,
+        section: authSection,
         notes: requestNotes.trim(),
         unionName: settings?.acronym || 'SYNAPE-CI',
       });
