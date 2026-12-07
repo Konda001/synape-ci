@@ -264,6 +264,13 @@ export function canRadiateMember(
   return isSecretaryGeneral(user, firebaseEmail);
 }
 
+export function canDeleteMember(
+  user: UserAccount | null | undefined,
+  firebaseEmail?: string | null,
+): boolean {
+  return isSecretaryGeneral(user, firebaseEmail);
+}
+
 export function canEnrollMembers(
   user: UserAccount | null | undefined,
   firebaseEmail?: string | null,

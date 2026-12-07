@@ -4,7 +4,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import nodemailer from 'nodemailer';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { createServer as createViteServer } from 'vite';
@@ -165,20 +164,23 @@ function buildLifecycleCopy(params: {
 
 interface EmailChannelResult {
   sent: boolean;
+  ready: boolean;
   configured: boolean;
   provider: string | null;
   recipient: string;
-  messageId?: string;
+  subject: string;
+  messageText: string;
   reason?: string;
   mailtoLink?: string;
 }
 
 interface WhatsAppChannelResult {
   sent: boolean;
+  ready: boolean;
   configured: boolean;
   provider: string | null;
   recipient: string;
-  messageId?: string;
+  messageText: string;
   reason?: string;
   waLink: string;
 }
@@ -186,15 +188,6 @@ interface WhatsAppChannelResult {
 function cleanText(value: unknown, maxLen: number): string {
   if (typeof value !== 'string') return '';
   return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen);
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 }
 
 function isValidEmail(email: string): boolean {
@@ -233,136 +226,43 @@ function normalizeWhatsAppPhone(rawPhone: string): { e164: string; digits: strin
   };
 }
 
-async function sendEmailNotification(params: {
+function buildEmailNotification(params: {
   recipientEmail: string;
   subject: string;
   textBody: string;
-  htmlBody: string;
   mailtoLink: string;
-}): Promise<EmailChannelResult> {
-  const { recipientEmail, subject, textBody, htmlBody, mailtoLink } = params;
+}): EmailChannelResult {
+  const { recipientEmail, subject, textBody, mailtoLink } = params;
   if (!isValidEmail(recipientEmail)) {
     return {
       sent: false,
-      configured: false,
-      provider: null,
+      ready: false,
+      configured: true,
+      provider: 'auto_direct',
       recipient: recipientEmail,
-      reason: "Adresse e-mail du membre absente ou invalide.",
-      mailtoLink,
+      subject,
+      messageText: textBody,
+      reason: "Adresse e-mail non renseignée sur ce dossier.",
+      mailtoLink: '',
     };
-  }
-
-  const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
-  if (resendApiKey) {
-    try {
-      const fromAddress = (
-        process.env.RESEND_FROM ||
-        process.env.SMTP_FROM ||
-        'SYNAPE-CI DIGITAL <notifications@synape-ci.org>'
-      ).trim();
-      const resp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddress,
-          to: [recipientEmail],
-          subject,
-          text: textBody,
-          html: htmlBody,
-        }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as { id?: string; message?: string };
-      if (!resp.ok) {
-        return {
-          sent: false,
-          configured: true,
-          provider: 'resend',
-          recipient: recipientEmail,
-          reason: data.message || `Erreur Resend (HTTP ${resp.status}).`,
-          mailtoLink,
-        };
-      }
-      return {
-        sent: true,
-        configured: true,
-        provider: 'resend',
-        recipient: recipientEmail,
-        messageId: data.id,
-      };
-    } catch (err) {
-      return {
-        sent: false,
-        configured: true,
-        provider: 'resend',
-        recipient: recipientEmail,
-        reason: err instanceof Error ? err.message : 'Échec de connexion à Resend.',
-        mailtoLink,
-      };
-    }
-  }
-
-  const smtpHost = (process.env.SMTP_HOST || '').trim();
-  const smtpUser = (process.env.SMTP_USER || '').trim();
-  const smtpPass = (process.env.SMTP_PASS || '').trim();
-  if (smtpHost) {
-    try {
-      const smtpPort = Number(process.env.SMTP_PORT || '587');
-      const smtpSecure =
-        String(process.env.SMTP_SECURE || '').toLowerCase() === 'true' || smtpPort === 465;
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: Number.isFinite(smtpPort) ? smtpPort : 587,
-        secure: smtpSecure,
-        ...(smtpUser && smtpPass ? { auth: { user: smtpUser, pass: smtpPass } } : {}),
-      });
-      const fromAddress = (
-        process.env.SMTP_FROM ||
-        smtpUser ||
-        'notifications@synape-ci.org'
-      ).trim();
-      const info = await transporter.sendMail({
-        from: fromAddress,
-        to: recipientEmail,
-        subject,
-        text: textBody,
-        html: htmlBody,
-      });
-      return {
-        sent: true,
-        configured: true,
-        provider: 'smtp',
-        recipient: recipientEmail,
-        messageId: info.messageId,
-      };
-    } catch (err) {
-      return {
-        sent: false,
-        configured: true,
-        provider: 'smtp',
-        recipient: recipientEmail,
-        reason: err instanceof Error ? err.message : 'Échec d’envoi via SMTP.',
-        mailtoLink,
-      };
-    }
   }
 
   return {
     sent: false,
-    configured: false,
-    provider: null,
+    ready: true,
+    configured: true,
+    provider: 'auto_direct',
     recipient: recipientEmail,
-    reason: 'Passerelle e-mail serveur (SMTP ou Resend) non configurée dans les secrets.',
+    subject,
+    messageText: textBody,
     mailtoLink,
   };
 }
 
-async function sendWhatsAppNotification(params: {
+function buildWhatsAppNotification(params: {
   recipientPhone: string;
   messageText: string;
-}): Promise<WhatsAppChannelResult> {
+}): WhatsAppChannelResult {
   const { e164, digits } = normalizeWhatsAppPhone(params.recipientPhone);
   const waLink = digits
     ? `https://wa.me/${digits}?text=${encodeURIComponent(params.messageText)}`
@@ -371,134 +271,23 @@ async function sendWhatsAppNotification(params: {
   if (!digits || !e164) {
     return {
       sent: false,
-      configured: false,
-      provider: null,
+      ready: false,
+      configured: true,
+      provider: 'auto_direct',
       recipient: params.recipientPhone,
-      reason: 'Numéro WhatsApp du membre absent ou invalide.',
-      waLink,
+      messageText: params.messageText,
+      reason: 'Numéro WhatsApp non renseigné sur ce dossier.',
+      waLink: '',
     };
-  }
-
-  const waToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  const waPhoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-  if (waToken && waPhoneNumberId) {
-    try {
-      const resp = await fetch(
-        `https://graph.facebook.com/v21.0/${encodeURIComponent(waPhoneNumberId)}/messages`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${waToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            messaging_product: 'whatsapp',
-            recipient_type: 'individual',
-            to: digits,
-            type: 'text',
-            text: {
-              preview_url: false,
-              body: params.messageText,
-            },
-          }),
-        },
-      );
-      const data = (await resp.json().catch(() => ({}))) as {
-        messages?: { id?: string }[];
-        error?: { message?: string };
-      };
-      if (!resp.ok) {
-        return {
-          sent: false,
-          configured: true,
-          provider: 'whatsapp_cloud_api',
-          recipient: e164,
-          reason: data.error?.message || `Erreur WhatsApp Cloud API (HTTP ${resp.status}).`,
-          waLink,
-        };
-      }
-      return {
-        sent: true,
-        configured: true,
-        provider: 'whatsapp_cloud_api',
-        recipient: e164,
-        messageId: data.messages?.[0]?.id,
-        waLink,
-      };
-    } catch (err) {
-      return {
-        sent: false,
-        configured: true,
-        provider: 'whatsapp_cloud_api',
-        recipient: e164,
-        reason: err instanceof Error ? err.message : 'Échec de connexion à WhatsApp Cloud API.',
-        waLink,
-      };
-    }
-  }
-
-  const twilioSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
-  const twilioToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
-  const twilioFrom = (process.env.TWILIO_WHATSAPP_FROM || '').trim();
-  if (twilioSid && twilioToken && twilioFrom) {
-    try {
-      const fromFormatted = twilioFrom.startsWith('whatsapp:')
-        ? twilioFrom
-        : `whatsapp:${twilioFrom}`;
-      const formBody = new URLSearchParams({
-        From: fromFormatted,
-        To: `whatsapp:${e164}`,
-        Body: params.messageText,
-      });
-      const authHeader = Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
-      const resp = await fetch(
-        `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(twilioSid)}/Messages.json`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Basic ${authHeader}`,
-            'Content-Type': 'application/x-www-form-urlencoded',
-          },
-          body: formBody.toString(),
-        },
-      );
-      const data = (await resp.json().catch(() => ({}))) as { sid?: string; message?: string };
-      if (!resp.ok) {
-        return {
-          sent: false,
-          configured: true,
-          provider: 'twilio_whatsapp',
-          recipient: e164,
-          reason: data.message || `Erreur Twilio WhatsApp (HTTP ${resp.status}).`,
-          waLink,
-        };
-      }
-      return {
-        sent: true,
-        configured: true,
-        provider: 'twilio_whatsapp',
-        recipient: e164,
-        messageId: data.sid,
-        waLink,
-      };
-    } catch (err) {
-      return {
-        sent: false,
-        configured: true,
-        provider: 'twilio_whatsapp',
-        recipient: e164,
-        reason: err instanceof Error ? err.message : 'Échec d’envoi via Twilio WhatsApp.',
-        waLink,
-      };
-    }
   }
 
   return {
     sent: false,
-    configured: false,
-    provider: null,
+    ready: true,
+    configured: true,
+    provider: 'auto_direct',
     recipient: e164,
-    reason: 'Passerelle WhatsApp Business API (Meta ou Twilio) non configurée dans les secrets.',
+    messageText: params.messageText,
     waLink,
   };
 }
@@ -533,7 +322,7 @@ async function createAppServer() {
     if (!caller) {
       res.status(401).json({
         ok: false,
-        error: 'Authentification Firebase requise pour envoyer les notifications.',
+        error: 'Authentification Firebase requise pour générer les notifications.',
       });
       return;
     }
@@ -588,26 +377,6 @@ async function createAppServer() {
     ].filter(Boolean);
     const textBody = textLines.join('\n');
 
-    const htmlBody = `
-      <div style="font-family: 'Plus Jakarta Sans', Arial, sans-serif; max-width: 560px; margin: 0 auto; color: #111827; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
-        <div style="background: ${copy.accentHex}; color: #ffffff; padding: 18px 24px;">
-          <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.9;">${escapeHtml(unionName)} DIGITAL</div>
-          <h2 style="margin: 6px 0 0; font-size: 18px;">${escapeHtml(copy.emailTitle)}</h2>
-        </div>
-        <div style="padding: 22px 24px; line-height: 1.6; font-size: 14px;">
-          <p>Bonjour <strong>${escapeHtml(memberName)}</strong>,</p>
-          <p>${escapeHtml(copy.introText)}</p>
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; margin: 16px 0; font-size: 13px;">
-            <div><strong>Référence :</strong> ${escapeHtml(requestId)}</div>
-            <div><strong>Matricule :</strong> ${escapeHtml(matricule)}</div>
-            ${region ? `<div><strong>Délégation :</strong> ${escapeHtml(region)}${section ? ` · ${escapeHtml(section)}` : ''}</div>` : ''}
-            ${notes ? `<div><strong>Note :</strong> ${escapeHtml(notes)}</div>` : ''}
-          </div>
-          <p style="font-size: 13px; color: #475569;">${escapeHtml(copy.closingText)}</p>
-        </div>
-      </div>
-    `;
-
     const mailtoLink = isValidEmail(memberEmail)
       ? `mailto:${encodeURIComponent(memberEmail)}?subject=${encodeURIComponent(copy.subject)}&body=${encodeURIComponent(textBody)}`
       : '';
@@ -624,19 +393,17 @@ async function createAppServer() {
       .filter(Boolean)
       .join('\n');
 
-    const [emailResult, whatsappResult] = await Promise.all([
-      sendEmailNotification({
-        recipientEmail: memberEmail,
-        subject: copy.subject,
-        textBody,
-        htmlBody,
-        mailtoLink,
-      }),
-      sendWhatsAppNotification({
-        recipientPhone: memberPhone,
-        messageText: whatsappText,
-      }),
-    ]);
+    const emailResult = buildEmailNotification({
+      recipientEmail: memberEmail,
+      subject: copy.subject,
+      textBody,
+      mailtoLink,
+    });
+
+    const whatsappResult = buildWhatsAppNotification({
+      recipientPhone: memberPhone,
+      messageText: whatsappText,
+    });
 
     res.json({
       ok: true,

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck2, UserPlus, XCircle } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db, withFirestoreRetry } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
@@ -279,13 +279,6 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       }
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'public_stats', 'member_counter'), {
-        id: 'member_counter',
-        registeredCount: prevReg + 1,
-        issuedCount: prevIssued,
-        lastSequence: prevSeq,
-        updatedAt: serverTimestamp(),
-      });
       batch.set(doc(db, 'members', memberId), {
         id: memberId,
         matricule: '',
@@ -362,6 +355,13 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       });
 
       await withFirestoreRetry(() => batch.commit());
+      void setDoc(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: prevReg + 1,
+        issuedCount: prevIssued,
+        lastSequence: prevSeq,
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
       const submittedFullName = `${lastName.trim().toUpperCase()} ${firstName.trim()}`;
       const submittedEmail = email.trim();
       const submittedPhone = phone.trim();
@@ -460,13 +460,6 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
       const assignedSeq = extractMatriculeSequenceNumber(matricule) ?? prevSeq + 1;
       const batch = writeBatch(db);
-      batch.set(doc(db, 'public_stats', 'member_counter'), {
-        id: 'member_counter',
-        registeredCount: Math.max(prevReg, members.length),
-        issuedCount: prevIssued + 1,
-        lastSequence: Math.max(prevSeq, assignedSeq),
-        updatedAt: serverTimestamp(),
-      });
 
       batch.update(doc(db, 'members', member.id), {
         status: 'actif',
@@ -529,6 +522,13 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       });
 
       await withFirestoreRetry(() => batch.commit());
+      void setDoc(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: Math.max(prevReg, members.length),
+        issuedCount: prevIssued + 1,
+        lastSequence: Math.max(prevSeq, assignedSeq),
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
       const memberFullName = `${member.lastName} ${member.firstName}`;
       setFeedback({
         type: 'ok',

@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Mail,
   MessageCircle,
@@ -26,7 +28,20 @@ export const CardRequestToast: React.FC<CardRequestToastProps> = ({
   notification,
   onClose,
 }) => {
+  const [copiedChannel, setCopiedChannel] = useState<'email' | 'whatsapp' | null>(null);
+
   if (!notification) return null;
+
+  const copyText = (channel: 'email' | 'whatsapp', text?: string) => {
+    if (!text) return;
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopiedChannel(channel);
+        window.setTimeout(() => setCopiedChannel(null), 2000);
+      })
+      .catch(() => undefined);
+  };
 
   return (
     <div
@@ -74,66 +89,108 @@ export const CardRequestToast: React.FC<CardRequestToastProps> = ({
             <div className="flex items-start gap-2 min-w-0">
               <Mail
                 className={`w-4 h-4 shrink-0 mt-0.5 ${
-                  notification.delivery.email.sent ? 'text-[#0E7C3A]' : 'text-amber-600'
+                  notification.delivery.email.sent || notification.delivery.email.ready
+                    ? 'text-[#0E7C3A]'
+                    : 'text-slate-400'
                 }`}
               />
               <div className="min-w-0">
                 <div className="font-semibold text-slate-900">
                   {notification.delivery.email.sent
                     ? 'Notification e-mail envoyée'
-                    : 'Notification e-mail'}
+                    : notification.delivery.email.ready
+                      ? 'Notification e-mail prête'
+                      : 'Notification e-mail'}
                 </div>
                 <div className="text-[11px] text-slate-600 break-all">
                   {notification.delivery.email.sent
                     ? `Confirmée à ${notification.delivery.email.recipient}`
-                    : notification.delivery.email.reason ||
-                      `Destinataire : ${notification.delivery.email.recipient || 'Non renseigné'}`}
+                    : notification.delivery.email.ready
+                      ? `Destinataire : ${notification.delivery.email.recipient}`
+                      : notification.delivery.email.reason || 'Adresse e-mail non renseignée'}
                 </div>
               </div>
             </div>
-            {!notification.delivery.email.sent && notification.delivery.email.mailtoLink && (
-              <a
-                href={notification.delivery.email.mailtoLink}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-md whitespace-nowrap shrink-0"
-              >
-                <Mail className="w-3 h-3" />
-                Envoyer
-              </a>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {notification.delivery.email.messageText && (
+                <button
+                  type="button"
+                  onClick={() => copyText('email', notification.delivery?.email.messageText)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md"
+                  title="Copier le message e-mail"
+                >
+                  {copiedChannel === 'email' ? (
+                    <Check className="w-3 h-3 text-[#0E7C3A]" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+              {!notification.delivery.email.sent && notification.delivery.email.mailtoLink && (
+                <a
+                  href={notification.delivery.email.mailtoLink}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#111827] hover:bg-slate-800 rounded-md whitespace-nowrap"
+                >
+                  <Mail className="w-3 h-3" />
+                  Envoyer
+                </a>
+              )}
+            </div>
           </div>
 
           <div className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80">
             <div className="flex items-start gap-2 min-w-0">
               <MessageCircle
                 className={`w-4 h-4 shrink-0 mt-0.5 ${
-                  notification.delivery.whatsapp.sent ? 'text-[#0E7C3A]' : 'text-emerald-700'
+                  notification.delivery.whatsapp.sent || notification.delivery.whatsapp.ready
+                    ? 'text-[#0E7C3A]'
+                    : 'text-slate-400'
                 }`}
               />
               <div className="min-w-0">
                 <div className="font-semibold text-slate-900">
                   {notification.delivery.whatsapp.sent
                     ? 'Notification WhatsApp envoyée'
-                    : 'Notification WhatsApp'}
+                    : notification.delivery.whatsapp.ready
+                      ? 'Notification WhatsApp prête'
+                      : 'Notification WhatsApp'}
                 </div>
                 <div className="text-[11px] text-slate-600 font-mono-tabular break-all">
                   {notification.delivery.whatsapp.sent
                     ? `Confirmée au ${notification.delivery.whatsapp.recipient}`
-                    : notification.delivery.whatsapp.reason ||
-                      `Numéro : ${notification.delivery.whatsapp.recipient || 'Non renseigné'}`}
+                    : notification.delivery.whatsapp.ready
+                      ? `Numéro : ${notification.delivery.whatsapp.recipient}`
+                      : notification.delivery.whatsapp.reason || 'Numéro WhatsApp non renseigné'}
                 </div>
               </div>
             </div>
-            {!notification.delivery.whatsapp.sent && notification.delivery.whatsapp.waLink && (
-              <a
-                href={notification.delivery.whatsapp.waLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-md whitespace-nowrap shrink-0"
-              >
-                WhatsApp
-                <ExternalLink className="w-3 h-3" />
-              </a>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {notification.delivery.whatsapp.messageText && (
+                <button
+                  type="button"
+                  onClick={() => copyText('whatsapp', notification.delivery?.whatsapp.messageText)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md"
+                  title="Copier le message WhatsApp"
+                >
+                  {copiedChannel === 'whatsapp' ? (
+                    <Check className="w-3 h-3 text-[#0E7C3A]" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+              {!notification.delivery.whatsapp.sent && notification.delivery.whatsapp.waLink && (
+                <a
+                  href={notification.delivery.whatsapp.waLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] rounded-md whitespace-nowrap"
+                >
+                  WhatsApp
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
           </div>
         </div>
       )}

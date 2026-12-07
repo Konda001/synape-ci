@@ -455,7 +455,7 @@ export const MemberSignatureField: React.FC<MemberSignatureFieldProps> = ({
                 <span>Signature enregistrée pour la carte officielle</span>
               </div>
               <div className="text-[11px] text-slate-500 truncate">
-                {statusText || 'Sera imprimée au-dessus de « Signature du Membre ».'}
+                {statusText || 'Sera imprimée sous « Signature du Membre », devant « Titulaire ».'}
               </div>
             </div>
             <button

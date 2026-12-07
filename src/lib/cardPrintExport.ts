@@ -345,23 +345,23 @@ async function renderFrontCanvas(
     ctx.drawImage(qrImg, 42, 462, 106, 106);
   }
 
-  if (memberSigImg) {
-    ctx.save();
-    drawContainImage(ctx, memberSigImg, 188, 444, 240, 56);
-    ctx.restore();
-  }
-
   ctx.fillStyle = '#111827';
   ctx.font = 'italic 600 25px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Signature du Membre', 186, 522);
+  ctx.fillText('Signature du Membre', 186, 488);
   ctx.strokeStyle = '#CBD5E1';
   ctx.beginPath();
-  ctx.moveTo(186, 533);
-  ctx.lineTo(465, 533);
+  ctx.moveTo(186, 499);
+  ctx.lineTo(465, 499);
   ctx.stroke();
   ctx.fillStyle = '#475569';
   ctx.font = '500 21px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText('Titulaire', 186, 559);
+  ctx.fillText('Titulaire', 186, 544);
+
+  if (memberSigImg) {
+    ctx.save();
+    drawContainImage(ctx, memberSigImg, 278, 504, 210, 54);
+    ctx.restore();
+  }
 
   // Signature SG seule sous la photo + Tampon + Date automatique au-dessus du nom du Secrétaire Général National
   const stampCenterX = px + pw / 2;

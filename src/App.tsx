@@ -1042,6 +1042,8 @@ function UnifiedPortalApp() {
               {activeTab === 'membres' && allowedTabs.includes('membres') && (
                 <MembersView
                   members={scopedMembers}
+                  cardRequests={scopedCardRequests}
+                  cotisations={scopedCotisations}
                   regions={activeRegions}
                   currentUser={currentUser}
                   settings={settings}

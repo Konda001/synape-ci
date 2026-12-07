@@ -23,7 +23,7 @@ import {
   Settings,
   Map,
 } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { db, withFirestoreRetry } from '../lib/firebase';
 import { resolveAssetUrl } from '../lib/assetUrl';
 import {
@@ -1195,13 +1195,6 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       }
 
       const batch = writeBatch(db);
-      batch.set(doc(db, 'public_stats', 'member_counter'), {
-        id: 'member_counter',
-        registeredCount: prevReg + 1,
-        issuedCount: prevIssued,
-        lastSequence: prevSeq,
-        updatedAt: serverTimestamp(),
-      });
       batch.set(doc(db, 'members', memberId), {
         id: memberId,
         matricule: '',
@@ -1283,6 +1276,13 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       });
 
       await withFirestoreRetry(() => batch.commit());
+      void setDoc(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: prevReg + 1,
+        issuedCount: prevIssued,
+        lastSequence: prevSeq,
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
       window.sessionStorage.removeItem(ADHESION_DRAFT_KEY);
       setPendingAutoSubmit(false);
       setSubmittedDossierId(memberId);

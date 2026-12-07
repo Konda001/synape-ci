@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Download,
   Eye,
   FileText,
@@ -7,32 +9,41 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Trash2,
   UserCheck,
   UserX,
   X,
 } from 'lucide-react';
-import { doc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType, withFirestoreRetry } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import { downloadCardSheetPdf, downloadCardSheetPng } from '../../lib/cardPrintExport';
-import { sanitizeOptionalSignatureUrlForFirestore } from '../../lib/memberFirebaseHelpers';
+import {
+  buildCniLockKey,
+  sanitizeOptionalSignatureUrlForFirestore,
+} from '../../lib/memberFirebaseHelpers';
+import { formatFriendlyFirestoreError } from '../../lib/notificationService';
 import {
   canChangeMemberStatus,
+  canDeleteMember,
   canExportData,
   canRadiateMember,
   scopeMembersForUser,
 } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import {
+  CardRequest,
   computeCardExpiryDate,
   computeTeachingSeniorityLabel,
   convertMatriculeWithTeachingYear,
+  CotisationRecord,
   extractIsoDateFromFirestore,
   extractTeachingStartYear,
   matriculeMatchesTeachingYear,
   MemberDossier,
   MemberStatus,
   PlatformSettings,
+  PublicMemberCounter,
   RegionGeoNode,
   resolveMatriculePrefix,
   SiteShowcaseConfig,
@@ -43,6 +54,8 @@ import { MemberCard3D } from '../three/MemberCard3D';
 
 interface MembersViewProps {
   members: MemberDossier[];
+  cardRequests?: CardRequest[];
+  cotisations?: CotisationRecord[];
   regions?: RegionGeoNode[];
   currentUser: UserAccount | null;
   settings: PlatformSettings | null;
@@ -52,6 +65,8 @@ interface MembersViewProps {
 
 export const MembersView: React.FC<MembersViewProps> = ({
   members,
+  cardRequests = [],
+  cotisations = [],
   regions,
   currentUser,
   settings,
@@ -69,8 +84,10 @@ export const MembersView: React.FC<MembersViewProps> = ({
     }
   }, [activeRegions, regionFilter]);
   const [selectedMember, setSelectedMember] = useState<MemberDossier | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MemberDossier | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [exportingCard, setExportingCard] = useState<'pdf' | 'png' | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Enforce strict fail-closed role-based territorial scoping
   const scopedMembers = useMemo(
@@ -81,6 +98,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
   const allowExport = canExportData(currentUser, firebaseEmail);
   const allowStatusEdit = canChangeMemberStatus(currentUser, firebaseEmail);
   const allowRadiate = canRadiateMember(currentUser, firebaseEmail);
+  const allowDeleteMember = canDeleteMember(currentUser, firebaseEmail);
   const isRegionLocked =
     currentUser?.role === 'responsable_regional' || currentUser?.role === 'responsable_section';
 
@@ -226,6 +244,93 @@ export const MembersView: React.FC<MembersViewProps> = ({
     }
   };
 
+  const handleConfirmDeleteMember = async () => {
+    if (!currentUser || !allowDeleteMember || !deleteTarget) return;
+    const target = deleteTarget;
+    setBusyId(target.id);
+    setFeedback(null);
+
+    try {
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'members', target.id));
+
+      if (target.qrToken) {
+        batch.delete(doc(db, 'card_verifications', target.qrToken));
+      }
+
+      const cniKey = buildCniLockKey(target.cniNumber);
+      const otherSharesCni =
+        Boolean(cniKey) &&
+        members.some((m) => m.id !== target.id && buildCniLockKey(m.cniNumber) === cniKey);
+      if (cniKey && !otherSharesCni) {
+        batch.delete(doc(db, 'cni_locks', cniKey));
+      }
+
+      const linkedRequests = cardRequests.filter((r) => r.memberId === target.id);
+      for (const req of linkedRequests) {
+        batch.delete(doc(db, 'card_requests', req.id));
+      }
+
+      const linkedCotisations = cotisations.filter((c) => c.memberId === target.id);
+      for (const cot of linkedCotisations) {
+        batch.delete(doc(db, 'cotisations', cot.id));
+      }
+
+      const logId = `log-del-mem-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: 'SUPPRESSION_DEFINITIVE_MEMBRE',
+        targetType: 'membre',
+        targetId: target.id,
+        summary: `Suppression définitive du membre ${target.lastName} ${target.firstName} (${target.matricule || target.id}) par le Secrétaire Général National.`.slice(
+          0,
+          300,
+        ),
+        actorUid: currentUser.uid,
+        actorName: (currentUser.displayName || currentUser.email || 'Secrétaire Général').slice(
+          0,
+          120,
+        ),
+        actorRole: currentUser.role,
+        region: target.region || 'National',
+        createdAt: serverTimestamp(),
+      });
+
+      await withFirestoreRetry(() => batch.commit());
+
+      // Best-effort counter refresh so public count reflects remaining registered members
+      void getDoc(doc(db, 'public_stats', 'member_counter'))
+        .then((snap) => {
+          const prev = snap.exists() ? (snap.data() as PublicMemberCounter) : null;
+          const nextReg = Math.max(0, members.length - 1);
+          const nextIssued = target.matricule
+            ? Math.max(0, (Number(prev?.issuedCount) || 1) - 1)
+            : Number(prev?.issuedCount) || 0;
+          return setDoc(doc(db, 'public_stats', 'member_counter'), {
+            id: 'member_counter',
+            registeredCount: nextReg,
+            issuedCount: nextIssued,
+            lastSequence: Number(prev?.lastSequence) || 0,
+            updatedAt: serverTimestamp(),
+          });
+        })
+        .catch(() => undefined);
+
+      setSelectedMember((prev) => (prev && prev.id === target.id ? null : prev));
+      setDeleteTarget(null);
+      setFeedback({
+        type: 'ok',
+        text: `Le dossier de ${target.lastName} ${target.firstName} (${target.matricule || target.id}) a été supprimé définitivement du registre national.`,
+      });
+    } catch (error) {
+      const friendly = formatFriendlyFirestoreError(error);
+      setFeedback({ type: 'err', text: friendly });
+      setDeleteTarget(null);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleExportCsv = () => {
     const header = [
       'Matricule',
@@ -291,6 +396,33 @@ export const MembersView: React.FC<MembersViewProps> = ({
       </div>
 
       {/* Filters Toolbar */}
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs sm:text-sm flex items-center justify-between gap-3 ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-[#0E7C3A]" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-red-600" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="p-1 text-slate-400 hover:text-slate-700 rounded-md shrink-0"
+            aria-label="Fermer le message"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
         <div className="relative flex-1 min-w-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -403,14 +535,28 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       <CardStatusText status={m.cardStatus} />
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedMember(m)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-[#0E7C3A]/10 hover:bg-[#0E7C3A]/15 rounded-lg transition-colors"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        Consulter
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMember(m)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-[#0E7C3A]/10 hover:bg-[#0E7C3A]/15 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Consulter
+                        </button>
+                        {allowDeleteMember && (
+                          <button
+                            type="button"
+                            disabled={busyId === m.id}
+                            onClick={() => setDeleteTarget(m)}
+                            aria-label={`Supprimer définitivement ${m.lastName} ${m.firstName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors whitespace-nowrap disabled:opacity-60"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Supprimer
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -550,6 +696,17 @@ export const MembersView: React.FC<MembersViewProps> = ({
                           Radier définitivement
                         </button>
                       )}
+                      {allowDeleteMember && (
+                        <button
+                          type="button"
+                          disabled={busyId === selectedMember.id}
+                          onClick={() => setDeleteTarget(selectedMember)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Supprimer définitivement
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -631,6 +788,63 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   );
                 })()}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Member Deletion Confirmation Modal (Secrétaire Général National only) */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-member-dialog-title"
+          className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5 text-red-600" />
+              </div>
+              <div className="min-w-0">
+                <h3 id="delete-member-dialog-title" className="text-base font-bold text-slate-900">
+                  Supprimer définitivement ce membre ?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Vous êtes sur le point de supprimer irréversiblement le dossier de{' '}
+                  <strong className="text-slate-900">
+                    {deleteTarget.lastName} {deleteTarget.firstName}
+                  </strong>{' '}
+                  ({deleteTarget.matricule || 'Sans matricule'} · {deleteTarget.region}).
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-red-50/70 border border-red-200 text-xs text-red-900 leading-relaxed">
+              Cette action efface définitivement la fiche membre, sa carte numérique, son QR Code de
+              vérification, son verrou CNI et ses demandes de carte liées.
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={busyId === deleteTarget.id}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={busyId === deleteTarget.id}
+                onClick={handleConfirmDeleteMember}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {busyId === deleteTarget.id
+                  ? 'Suppression...'
+                  : 'Confirmer la suppression définitive'}
+              </button>
             </div>
           </div>
         </div>

@@ -263,18 +263,20 @@ export const CardFrontFace: React.FC<CardFaceProps> = ({
             </div>
 
             <div className="pb-0.5 text-left relative">
-              {data.memberSignatureUrl && (
-                <img
-                  src={resolveAssetUrl(data.memberSignatureUrl)}
-                  alt="Signature du membre"
-                  referrerPolicy="no-referrer"
-                  className="h-[22px] max-w-[125px] object-contain object-left -mb-0.5 mix-blend-multiply pointer-events-none select-none"
-                />
-              )}
               <div className="text-[10.5px] sm:text-[11px] italic font-semibold text-[#111827] border-b border-slate-300 px-1 whitespace-nowrap">
                 Signature du Membre
               </div>
-              <div className="text-[9px] text-slate-600 mt-0.5">Titulaire</div>
+              <div className="flex items-center gap-1.5 mt-0.5 min-h-[22px] px-1">
+                <span className="text-[9px] text-slate-600 shrink-0">Titulaire</span>
+                {data.memberSignatureUrl && (
+                  <img
+                    src={resolveAssetUrl(data.memberSignatureUrl)}
+                    alt="Signature du membre"
+                    referrerPolicy="no-referrer"
+                    className="h-[22px] max-w-[115px] object-contain object-left mix-blend-multiply pointer-events-none select-none"
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>

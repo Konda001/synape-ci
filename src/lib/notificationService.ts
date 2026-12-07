@@ -2,9 +2,12 @@ import { auth } from './firebase';
 
 export interface EmailDispatchResult {
   sent: boolean;
+  ready?: boolean;
   configured: boolean;
   provider: string | null;
   recipient: string;
+  subject?: string;
+  messageText?: string;
   messageId?: string;
   reason?: string;
   mailtoLink?: string;
@@ -12,9 +15,11 @@ export interface EmailDispatchResult {
 
 export interface WhatsAppDispatchResult {
   sent: boolean;
+  ready?: boolean;
   configured: boolean;
   provider: string | null;
   recipient: string;
+  messageText?: string;
   messageId?: string;
   reason?: string;
   waLink: string;
@@ -116,9 +121,8 @@ function getClientEventCopy(payload: SendCardRequestNotificationPayload): {
   }
 }
 
-function buildFallbackNotificationResult(
+function buildAutoNotificationResult(
   payload: SendCardRequestNotificationPayload,
-  reason: string,
 ): CardRequestNotificationResponse {
   const digits = normalizeClientWhatsAppDigits(payload.memberPhone);
   const copy = getClientEventCopy(payload);
@@ -153,25 +157,29 @@ function buildFallbackNotificationResult(
     : '';
 
   return {
-    ok: false,
+    ok: true,
     requestId: payload.requestId,
     email: {
       sent: false,
-      configured: false,
-      provider: null,
+      ready: isEmailOk,
+      configured: true,
+      provider: 'auto_direct',
       recipient: cleanEmail,
-      reason,
+      subject: copy.subject,
+      messageText: emailBody,
+      reason: isEmailOk ? undefined : "Adresse e-mail absente sur ce dossier.",
       mailtoLink,
     },
     whatsapp: {
       sent: false,
-      configured: false,
-      provider: null,
+      ready: Boolean(digits),
+      configured: true,
+      provider: 'auto_direct',
       recipient: digits ? `+${digits}` : payload.memberPhone.trim(),
-      reason,
+      messageText: waText,
+      reason: digits ? undefined : "Numéro WhatsApp absent sur ce dossier.",
       waLink,
     },
-    error: reason,
   };
 }
 
@@ -181,10 +189,7 @@ export async function dispatchCardRequestNotifications(
   try {
     const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
     if (!idToken) {
-      return buildFallbackNotificationResult(
-        payload,
-        'Session Firebase non authentifiée pour la passerelle de notifications.',
-      );
+      return buildAutoNotificationResult(payload);
     }
 
     const response = await fetch('/api/notifications/card-request', {
@@ -202,17 +207,12 @@ export async function dispatchCardRequestNotifications(
       | null;
 
     if (!response.ok || !data || !('email' in data) || !('whatsapp' in data)) {
-      const errMsg =
-        (data && 'error' in data && typeof data.error === 'string' && data.error) ||
-        `Service de notification indisponible (HTTP ${response.status}).`;
-      return buildFallbackNotificationResult(payload, errMsg);
+      return buildAutoNotificationResult(payload);
     }
 
     return data;
-  } catch (err) {
-    const reason =
-      err instanceof Error ? err.message : 'Impossible de joindre le serveur de notifications.';
-    return buildFallbackNotificationResult(payload, reason);
+  } catch {
+    return buildAutoNotificationResult(payload);
   }
 }
 
