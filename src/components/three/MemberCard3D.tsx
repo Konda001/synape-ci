@@ -36,6 +36,7 @@ export interface CardPreviewData {
   qrToken: string;
   memberStatus: MemberStatus;
   cardStatus: CardStatus;
+  isPreview?: boolean;
   issuedAt?: string;
   signatureDate?: string;
   expiresAt?: string;
@@ -430,7 +431,7 @@ export const MemberCardPrintSheet: React.FC<{
     data.cardStatus === 'revoquee' ||
     data.memberStatus === 'suspendu' ||
     data.memberStatus === 'radie';
-  const isUnissued = !data.matricule || data.cardStatus === 'non_emise';
+  const isUnissued = !data.isPreview && (!data.matricule || data.cardStatus === 'non_emise');
 
   return (
     <div className="hidden print-only-card-sheet">
@@ -507,7 +508,7 @@ export const MemberCard3D: React.FC<MemberCard3DProps> = ({
     data.cardStatus === 'revoquee' ||
     data.memberStatus === 'suspendu' ||
     data.memberStatus === 'radie';
-  const isUnissued = !data.matricule || data.cardStatus === 'non_emise';
+  const isUnissued = !data.isPreview && (!data.matricule || data.cardStatus === 'non_emise');
 
   return (
     <div className="flex flex-col items-center gap-4 w-full">

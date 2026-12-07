@@ -28,7 +28,7 @@ import {
   computeNextSequentialMemberNumber,
   computeTeachingSeniorityLabel,
   extractMatriculeSequenceNumber,
-  extractTeachingStartYear2,
+  extractTeachingStartYear,
   MemberDossier,
   PlatformSettings,
   PublicMemberCounter,
@@ -130,7 +130,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     () =>
       computeNextSequentialMemberNumber(
         members.map((m) => m.matricule),
-        Math.max(liveCounter?.registeredCount ?? 0, liveCounter?.lastSequence ?? 0),
+        liveCounter?.lastSequence ?? 0,
       ),
     [members, liveCounter],
   );
@@ -545,7 +545,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       });
 
       await withFirestoreRetry(() => batch.commit());
-      void setDoc(doc(db, 'public_stats', 'member_counter'), {
+      await setDoc(doc(db, 'public_stats', 'member_counter'), {
         id: 'member_counter',
         registeredCount: Math.max(prevReg, members.length),
         issuedCount: prevIssued + 1,
@@ -1059,7 +1059,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 Prochain numéro prévisionnel (actualisé toutes les 10 s) :{' '}
                 <span className="font-mono-tabular font-semibold text-[#0E7C3A]">
                   {resolveMatriculePrefix(settings?.matriculePrefix)}-
-                  {teachingStartDate.trim() ? extractTeachingStartYear2(teachingStartDate) : 'AA'}-
+                  {teachingStartDate.trim() ? extractTeachingStartYear(teachingStartDate) : 'AAAA'}-
                   {nextSeq5}
                 </span>
               </div>

@@ -55,7 +55,7 @@ import {
   CardTemplateId,
   computeCardExpiryDate,
   computeNextSequentialMemberNumber,
-  extractTeachingStartYear2,
+  extractTeachingStartYear,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -1387,7 +1387,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     () =>
       computeNextSequentialMemberNumber(
         members.map((m) => m.matricule),
-        Math.max(liveCounter?.registeredCount ?? 0, liveCounter?.lastSequence ?? 0),
+        liveCounter?.lastSequence ?? 0,
       ),
     [members, liveCounter],
   );
@@ -1396,15 +1396,15 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const liveCardPreview = useMemo(() => {
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const currentYear = new Date().getFullYear();
-    const teachingYear2 = teachingStartDate.trim()
-      ? extractTeachingStartYear2(teachingStartDate, currentYear)
-      : 'AA';
+    const teachingYear = teachingStartDate.trim()
+      ? extractTeachingStartYear(teachingStartDate, currentYear)
+      : 'AAAA';
     const previewLastName = (lastName || 'KOUASSI').toUpperCase();
     const previewFirstName = firstName || 'Jean-Paul';
     return {
       matricule: submittedDossierId
         ? 'EN ATTENTE DE VALIDATION'
-        : `${prefix}-${teachingYear2}-${nextSeq5}`,
+        : `${prefix}-${teachingYear}-${nextSeq5}`,
       fullName: `${previewLastName} ${previewFirstName}`,
       lastName: previewLastName,
       firstName: previewFirstName,
@@ -1417,6 +1417,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       qrToken: submittedDossierId ? `DOSSIER-${submittedDossierId}` : 'QR-SYNAPE-CI-APERCU',
       memberStatus: 'en_attente' as const,
       cardStatus: 'non_emise' as const,
+      isPreview: !submittedDossierId,
       expiresAt: computeCardExpiryDate(new Date(), settings?.cardValidityYears ?? 3),
       secretaryGeneral: resolveSecretaryGeneralName(settings?.secretaryGeneral),
       stampModel: resolveStampModel(settings?.stampModel),
@@ -1890,10 +1891,10 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             <p className="text-xs text-slate-500">
               Votre numéro matricule figurant au verso suit la structure{' '}
               <span className="font-mono-tabular font-semibold text-slate-700">
-                {resolveMatriculePrefix(settings?.matriculePrefix)}-AA-XXXXX
+                {resolveMatriculePrefix(settings?.matriculePrefix)}-AAAA-XXXXX
               </span>{' '}
-              (indicatif, 2 derniers chiffres de l&apos;année de début d&apos;enseignement et bloc
-              d&apos;inscrits{' '}
+              (indicatif, année de début d&apos;enseignement et numéro d&apos;ordre
+              d&apos;enregistrement progressif{' '}
               <strong className="font-mono-tabular text-[#0E7C3A]">#{nextSeq5}</strong> actualisé
               automatiquement toutes les 10 secondes).
             </p>

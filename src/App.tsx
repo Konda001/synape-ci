@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CreditCard,
   Globe,
@@ -30,6 +30,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -47,7 +48,10 @@ import {
   SECRETARY_GENERAL_EMAIL,
 } from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
-import { syncOfficerRoutingDocs } from './lib/memberFirebaseHelpers';
+import {
+  sanitizeOptionalSignatureUrlForFirestore,
+  syncOfficerRoutingDocs,
+} from './lib/memberFirebaseHelpers';
 import { seedNationalRegistry } from './lib/seedData';
 import {
   getAllowedWorkspaceTabs,
@@ -63,13 +67,18 @@ import {
 import {
   AuditLog,
   CardRequest,
+  computeCardExpiryDate,
+  convertMatriculeWithTeachingYear,
   CotisationRecord,
+  extractIsoDateFromFirestore,
   extractMatriculeSequenceNumber,
+  matriculeMatchesTeachingYear,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
   PublicMemberCounter,
   RegionsConfig,
+  resolveMatriculePrefix,
   SiteShowcaseConfig,
   SmsCampaign,
   StructureUnit,
@@ -624,6 +633,95 @@ function UnifiedPortalApp() {
     memberCounter?.issuedCount,
     memberCounter?.lastSequence,
   ]);
+
+  const autoNormalizedMatriculesRef = useRef(false);
+
+  // Automatically normalize existing legacy matricules (e.g. SYNAPE-CI-14-00001 -> SYNAPE-CI-2014-00001) when SG is active
+  useEffect(() => {
+    if (
+      !authReady ||
+      !firebaseUser ||
+      !isSg ||
+      !settings ||
+      members.length === 0 ||
+      autoNormalizedMatriculesRef.current
+    ) {
+      return;
+    }
+
+    const prefix = resolveMatriculePrefix(settings.matriculePrefix);
+    const outdated = members.filter(
+      (m) =>
+        Boolean(m.matricule) &&
+        m.status !== 'en_attente' &&
+        m.status !== 'rejete' &&
+        !matriculeMatchesTeachingYear(m.matricule, m.teachingStartDate, prefix),
+    );
+    if (outdated.length === 0) return;
+
+    autoNormalizedMatriculesRef.current = true;
+    const workingMatricules = members.map((m) => m.matricule).filter(Boolean);
+    const batch = writeBatch(db);
+    let opCount = 0;
+
+    for (const member of outdated) {
+      if (opCount >= 400) break;
+      const nextMatricule = convertMatriculeWithTeachingYear(
+        member.matricule,
+        prefix,
+        member.teachingStartDate,
+        workingMatricules,
+        member.createdAt || member.validatedAt || new Date(),
+      );
+      workingMatricules.push(nextMatricule);
+      const nextQrToken = `QR-${nextMatricule}`;
+      const issuedIso =
+        extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
+        new Date().toISOString().slice(0, 10);
+      const expiresIso = computeCardExpiryDate(issuedIso, settings.cardValidityYears || 3);
+
+      batch.update(doc(db, 'members', member.id), {
+        matricule: nextMatricule,
+        qrToken: nextQrToken,
+        updatedAt: serverTimestamp(),
+      });
+      opCount += 1;
+
+      batch.set(doc(db, 'card_verifications', nextQrToken), {
+        qrToken: nextQrToken,
+        matricule: nextMatricule,
+        fullName: `${member.lastName} ${member.firstName}`,
+        region: member.region,
+        section: member.section,
+        establishment: member.establishment,
+        functionTitle: member.functionTitle,
+        photoUrl: member.photoUrl,
+        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+        memberStatus: member.status,
+        cardStatus: member.cardStatus,
+        cardTemplate: 'modele_1',
+        ownerUid: member.createdBy,
+        issuedAt: issuedIso,
+        expiresAt: expiresIso,
+        updatedAt: serverTimestamp(),
+      });
+      opCount += 1;
+
+      const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
+      for (const req of linkedReqs) {
+        if (opCount >= 450) break;
+        batch.update(doc(db, 'card_requests', req.id), {
+          matricule: nextMatricule,
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+      }
+    }
+
+    batch.commit().catch(() => {
+      autoNormalizedMatriculesRef.current = false;
+    });
+  }, [authReady, firebaseUser?.uid, isSg, settings, members, cardRequests]);
 
   if (!authReady) {
     return (

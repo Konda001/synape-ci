@@ -216,8 +216,8 @@ export function resolveActiveRegions(regionsConfig?: RegionsConfig | null): Regi
 
 export const PUBLIC_DEMO_VERIFICATION_CARDS = [
   {
-    qrToken: 'QR-SYNAPE-CI-14-00001',
-    matricule: 'SYNAPE-CI-14-00001',
+    qrToken: 'QR-SYNAPE-CI-2014-00001',
+    matricule: 'SYNAPE-CI-2014-00001',
     fullName: 'KOUASSI Konan Emmanuel',
     region: 'District Autonome d\'Abidjan',
     section: 'Section Abidjan-Cocody',
@@ -230,8 +230,8 @@ export const PUBLIC_DEMO_VERIFICATION_CARDS = [
     expiresAt: '2029-01-15',
   },
   {
-    qrToken: 'QR-SYNAPE-CI-11-00002',
-    matricule: 'SYNAPE-CI-11-00002',
+    qrToken: 'QR-SYNAPE-CI-2011-00002',
+    matricule: 'SYNAPE-CI-2011-00002',
     fullName: 'TRAORÉ Aminata épse Diabaté',
     region: 'Gbêkê',
     section: 'Section Bouaké-Nord',
@@ -244,8 +244,8 @@ export const PUBLIC_DEMO_VERIFICATION_CARDS = [
     expiresAt: '2029-02-04',
   },
   {
-    qrToken: 'QR-SYNAPE-CI-18-00003',
-    matricule: 'SYNAPE-CI-18-00003',
+    qrToken: 'QR-SYNAPE-CI-2018-00003',
+    matricule: 'SYNAPE-CI-2018-00003',
     fullName: 'GNAGNE Akpa Jean-Marc',
     region: 'San-Pédro',
     section: 'Section San-Pédro Littoral',

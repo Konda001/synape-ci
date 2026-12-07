@@ -138,7 +138,7 @@ export const ENROLLMENT_STEPS = [
     step: '03',
     title: 'Attribution du matricule permanent',
     description:
-      'Le système génère un identifiant national unique (SYNAPE-CI-AA-XXXXX) et un jeton cryptographique QR.',
+      'Le système génère un identifiant national unique (SYNAPE-CI-AAAA-XXXXX) et un jeton cryptographique QR.',
   },
   {
     step: '04',

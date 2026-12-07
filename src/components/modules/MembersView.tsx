@@ -215,6 +215,14 @@ export const MembersView: React.FC<MembersViewProps> = ({
         updatedAt: serverTimestamp(),
       });
 
+      const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
+      for (const req of linkedReqs) {
+        batch.update(doc(db, 'card_requests', req.id), {
+          matricule: nextMatricule,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
       const logId = `log-mat-${Date.now()}`;
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
@@ -238,8 +246,112 @@ export const MembersView: React.FC<MembersViewProps> = ({
           ? { ...prev, matricule: nextMatricule, qrToken: nextQrToken }
           : prev,
       );
+      setFeedback({
+        type: 'ok',
+        text: `Numéro membre actualisé au format officiel : ${nextMatricule}.`,
+      });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const outdatedMatriculeMembers = useMemo(() => {
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+    return scopedMembers.filter(
+      (m) =>
+        Boolean(m.matricule) &&
+        m.status !== 'en_attente' &&
+        m.status !== 'rejete' &&
+        !matriculeMatchesTeachingYear(m.matricule, m.teachingStartDate, prefix),
+    );
+  }, [scopedMembers, settings?.matriculePrefix]);
+
+  const handleBulkSyncAllMatricules = async () => {
+    if (!currentUser || !allowStatusEdit || outdatedMatriculeMembers.length === 0) return;
+    setBusyId('bulk-matricules');
+    setFeedback(null);
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+    const workingMatricules = members.map((m) => m.matricule).filter(Boolean);
+    let updatedCount = 0;
+
+    try {
+      const batch = writeBatch(db);
+      for (const member of outdatedMatriculeMembers) {
+        const nextMatricule = convertMatriculeWithTeachingYear(
+          member.matricule,
+          prefix,
+          member.teachingStartDate,
+          workingMatricules,
+          member.createdAt || member.validatedAt || new Date(),
+        );
+        workingMatricules.push(nextMatricule);
+        const nextQrToken = `QR-${nextMatricule}`;
+        const issuedIso =
+          extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
+          new Date().toISOString().slice(0, 10);
+        const expiresIso = computeCardExpiryDate(issuedIso, settings?.cardValidityYears || 3);
+
+        batch.update(doc(db, 'members', member.id), {
+          matricule: nextMatricule,
+          qrToken: nextQrToken,
+          updatedAt: serverTimestamp(),
+        });
+
+        batch.set(doc(db, 'card_verifications', nextQrToken), {
+          qrToken: nextQrToken,
+          matricule: nextMatricule,
+          fullName: `${member.lastName} ${member.firstName}`,
+          region: member.region,
+          section: member.section,
+          establishment: member.establishment,
+          functionTitle: member.functionTitle,
+          photoUrl: member.photoUrl,
+          memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+          memberStatus: member.status,
+          cardStatus: member.cardStatus,
+          cardTemplate: 'modele_1',
+          ownerUid: member.createdBy,
+          issuedAt: issuedIso,
+          expiresAt: expiresIso,
+          updatedAt: serverTimestamp(),
+        });
+
+        const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
+        for (const req of linkedReqs) {
+          batch.update(doc(db, 'card_requests', req.id), {
+            matricule: nextMatricule,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        updatedCount += 1;
+      }
+
+      const logId = `log-mat-bulk-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: 'NORMALISATION_MATRICULES_OFFICIELS',
+        targetType: 'membre',
+        targetId: 'national',
+        summary: `Actualisation de ${updatedCount} matricule(s) au format officiel SYNAPE-CI-AAAA-00001.`.slice(
+          0,
+          300,
+        ),
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: currentUser.assignedRegion || 'National',
+        createdAt: serverTimestamp(),
+      });
+
+      await withFirestoreRetry(() => batch.commit());
+      setFeedback({
+        type: 'ok',
+        text: `${updatedCount} numéro(s) membre actualisé(s) au format officiel SYNAPE-CI-AAAA-00001.`,
+      });
+    } catch (error) {
+      setFeedback({ type: 'err', text: formatFriendlyFirestoreError(error) });
     } finally {
       setBusyId(null);
     }
@@ -400,6 +512,28 @@ export const MembersView: React.FC<MembersViewProps> = ({
           </button>
         )}
       </div>
+
+      {allowStatusEdit && outdatedMatriculeMembers.length > 0 && (
+        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span>
+            <strong>{outdatedMatriculeMembers.length}</strong> dossier(s) utilisent encore un ancien
+            format de matricule. Cliquez pour les convertir au format officiel{' '}
+            <span className="font-mono-tabular font-semibold">SYNAPE-CI-AAAA-00001</span> (en
+            conservant l&apos;ordre progressif).
+          </span>
+          <button
+            type="button"
+            disabled={busyId === 'bulk-matricules'}
+            onClick={handleBulkSyncAllMatricules}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            {busyId === 'bulk-matricules'
+              ? 'Actualisation...'
+              : 'Mettre tous les N° au format officiel'}
+          </button>
+        </div>
+      )}
 
       {/* Filters Toolbar */}
       {feedback && (
