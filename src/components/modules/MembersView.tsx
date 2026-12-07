@@ -31,6 +31,7 @@ import {
   scopeMembersForUser,
 } from '../../lib/rbac';
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
+import { DEFAULT_NATIONALITY } from '../../data/countries';
 import {
   CardRequest,
   computeCardExpiryDate,
@@ -258,10 +259,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
         batch.delete(doc(db, 'card_verifications', target.qrToken));
       }
 
-      const cniKey = buildCniLockKey(target.cniNumber);
+      const cniKey = buildCniLockKey(target.cniNumber, target.nationality);
       const otherSharesCni =
         Boolean(cniKey) &&
-        members.some((m) => m.id !== target.id && buildCniLockKey(m.cniNumber) === cniKey);
+        members.some(
+          (m) =>
+            m.id !== target.id && buildCniLockKey(m.cniNumber, m.nationality) === cniKey,
+        );
       if (cniKey && !otherSharesCni) {
         batch.delete(doc(db, 'cni_locks', cniKey));
       }
@@ -336,6 +340,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
       'Matricule',
       'Nom',
       'Prénoms',
+      'Nationalité',
       'CNI',
       'Téléphone',
       'Région',
@@ -350,6 +355,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
       m.matricule || 'EN_ATTENTE',
       m.lastName,
       m.firstName,
+      m.nationality || DEFAULT_NATIONALITY,
       m.cniNumber,
       m.phone,
       m.region,
@@ -593,9 +599,15 @@ export const MembersView: React.FC<MembersViewProps> = ({
               <div className="space-y-4 text-sm">
                 <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <div>
-                    <div className="text-xs text-slate-500">N° CNI / Attestation</div>
+                    <div className="text-xs text-slate-500">N° CNI / Pièce d&apos;identité</div>
                     <div className="font-mono-tabular font-semibold text-slate-900">
                       {selectedMember.cniNumber}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-500">Nationalité</div>
+                    <div className="font-medium text-slate-900">
+                      {selectedMember.nationality || DEFAULT_NATIONALITY}
                     </div>
                   </div>
                   <div>

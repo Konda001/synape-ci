@@ -25,6 +25,7 @@ import {
 } from '../../lib/notificationService';
 import { ROLE_LABELS } from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
+import { DEFAULT_NATIONALITY } from '../../data/countries';
 import {
   CardRequest,
   CardRequestStatus,
@@ -711,6 +712,12 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                             {computeTeachingSeniorityLabel(member.teachingStartDate)}
                           </span>
                         )}
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Nationalité</span>
+                        <span className="font-medium text-slate-900">
+                          {member.nationality || DEFAULT_NATIONALITY}
+                        </span>
                       </div>
                       <div>
                         <span className="text-slate-500 block">Contacts de notification</span>

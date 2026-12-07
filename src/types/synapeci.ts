@@ -72,6 +72,7 @@ export interface MemberDossier {
   gender: 'M' | 'F';
   dateOfBirth: string;
   cniNumber: string;
+  nationality?: string;
   phone: string;
   email: string;
   photoUrl: string;

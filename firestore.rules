@@ -142,7 +142,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'matricule', 'firstName', 'lastName', 'gender', 'dateOfBirth',
-        'cniNumber', 'phone', 'email', 'photoUrl', 'memberSignatureUrl', 'region', 'department',
+        'cniNumber', 'nationality', 'phone', 'email', 'photoUrl', 'memberSignatureUrl', 'region', 'department',
         'section', 'establishment', 'functionTitle', 'teachingStartDate', 'staffCategory',
         'status', 'cardStatus', 'cardTemplate', 'cardRequested', 'qrToken',
         'rejectionReason', 'createdBy', 'authorizedUids', 'createdAt',
@@ -155,6 +155,7 @@ service cloud.firestore {
       data.gender in ['M', 'F'] &&
       isStringBounded(data.dateOfBirth, 4, 20) &&
       isStringBounded(data.cniNumber, 4, 40) &&
+      (!('nationality' in data) || isStringBounded(data.nationality, 0, 80)) &&
       isStringBounded(data.phone, 6, 30) &&
       isStringBounded(data.email, 0, 160) &&
       isSafePhotoUrl(data.photoUrl) &&
@@ -665,7 +666,7 @@ service cloud.firestore {
             incoming().cardStatus == 'non_emise' &&
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'phone', 'email', 'establishment', 'functionTitle', 'teachingStartDate',
+              'nationality', 'phone', 'email', 'establishment', 'functionTitle', 'teachingStartDate',
               'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'cardRequested',
               'authorizedUids', 'updatedAt'
             ])
@@ -677,7 +678,7 @@ service cloud.firestore {
             incoming().cardStatus == 'non_emise' &&
             request.auth.uid in incoming().authorizedUids &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'phone', 'email', 'establishment', 'functionTitle', 'teachingStartDate',
+              'nationality', 'phone', 'email', 'establishment', 'functionTitle', 'teachingStartDate',
               'photoUrl', 'memberSignatureUrl', 'cardTemplate', 'cardRequested',
               'rejectionReason', 'authorizedUids', 'updatedAt'
             ])

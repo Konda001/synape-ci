@@ -42,6 +42,7 @@ import {
   IVORY_COAST_REGIONS,
   PUBLIC_DEMO_VERIFICATION_CARDS,
 } from '../data/ivoryCoastRegions';
+import { ALL_WORLD_COUNTRIES, DEFAULT_NATIONALITY } from '../data/countries';
 import {
   DEFAULT_SITE_SHOWCASE_CONFIG,
   ENROLLMENT_STEPS,
@@ -90,6 +91,8 @@ interface AdhesionDraft {
   gender: 'M' | 'F';
   dateOfBirth: string;
   cniNumber: string;
+  nationalityMode?: 'ci' | 'autre';
+  nationality?: string;
   phone: string;
   email: string;
   region: string;
@@ -946,6 +949,12 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [gender, setGender] = useState<'M' | 'F'>(initialDraft?.gender || 'M');
   const [dateOfBirth, setDateOfBirth] = useState(initialDraft?.dateOfBirth || '1988-06-15');
   const [cniNumber, setCniNumber] = useState(initialDraft?.cniNumber || '');
+  const [nationalityMode, setNationalityMode] = useState<'ci' | 'autre'>(
+    initialDraft?.nationalityMode === 'autre' ? 'autre' : 'ci',
+  );
+  const [nationality, setNationality] = useState(
+    initialDraft?.nationality || DEFAULT_NATIONALITY,
+  );
   const [phone, setPhone] = useState(initialDraft?.phone || '');
   const [email, setEmail] = useState(initialDraft?.email || '');
   const [region, setRegion] = useState(initialDraft?.region || activeRegions[0].name);
@@ -1039,6 +1048,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         gender,
         dateOfBirth,
         cniNumber,
+        nationalityMode,
+        nationality,
         phone,
         email,
         region,
@@ -1064,6 +1075,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     gender,
     dateOfBirth,
     cniNumber,
+    nationalityMode,
+    nationality,
     phone,
     email,
     region,
@@ -1079,17 +1092,23 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     pendingAutoSubmit,
   ]);
 
+  const resolvedNationality =
+    nationalityMode === 'autre' ? nationality.trim() : DEFAULT_NATIONALITY;
+
   const duplicateMatch = useMemo(() => {
     const cleanCni = cniNumber.trim().toUpperCase();
     const cleanPhone = phone.replace(/\s+/g, '');
     const cleanEmail = email.trim().toLowerCase();
+    const targetNat = resolvedNationality || DEFAULT_NATIONALITY;
     return members.find(
       (m) =>
-        (cleanCni.length >= 4 && m.cniNumber.toUpperCase() === cleanCni) ||
+        (cleanCni.length >= 4 &&
+          m.cniNumber.toUpperCase() === cleanCni &&
+          (m.nationality || DEFAULT_NATIONALITY) === targetNat) ||
         (cleanPhone.length >= 8 && m.phone.replace(/\s+/g, '') === cleanPhone) ||
         (cleanEmail.length >= 5 && m.email.toLowerCase() === cleanEmail),
     );
-  }, [members, cniNumber, phone, email]);
+  }, [members, cniNumber, resolvedNationality, phone, email]);
 
   const handleRegionChange = (nextReg: string) => {
     setRegion(nextReg);
@@ -1114,7 +1133,15 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     if (cniNumber.trim().length < 4 || phone.trim().length < 6) {
       setFeedback({
         type: 'err',
-        text: 'Veuillez saisir un numéro CNI valide et un numéro de téléphone joignable.',
+        text: "Veuillez saisir un numéro de pièce d'identité valide et un numéro de téléphone joignable.",
+      });
+      return;
+    }
+
+    if (nationalityMode === 'autre' && !nationality.trim()) {
+      setFeedback({
+        type: 'err',
+        text: 'Veuillez sélectionner votre pays de nationalité dans la liste déroulante.',
       });
       return;
     }
@@ -1131,7 +1158,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       setPendingAutoSubmit(false);
       setFeedback({
         type: 'err',
-        text: `Doublon détecté : ${duplicateMatch.lastName} ${duplicateMatch.firstName} (${duplicateMatch.matricule || 'En attente'}) utilise déjà ce numéro CNI, téléphone ou email.`,
+        text: `Doublon détecté : ${duplicateMatch.lastName} ${duplicateMatch.firstName} (${duplicateMatch.matricule || 'En attente'}) utilise déjà ce numéro de pièce, téléphone ou email.`,
       });
       return;
     }
@@ -1147,7 +1174,10 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     const safeActorName = (actor.displayName || actor.email || 'Adhérent SYNAPE-CI').slice(0, 120);
     const safePhotoUrl = sanitizePhotoUrlForFirestore(photoChoice, EDUCATOR_PORTRAITS.maleSenior);
     const safeSignatureUrl = sanitizeOptionalSignatureUrlForFirestore(memberSignatureUrl);
-    const cniKey = buildCniLockKey(cniNumber);
+    const finalNationality = (
+      nationalityMode === 'autre' ? nationality.trim() : DEFAULT_NATIONALITY
+    ).slice(0, 80);
+    const cniKey = buildCniLockKey(cniNumber, finalNationality);
 
     try {
       // Cross-account CNI uniqueness check when strictDuplicateCheck is active
@@ -1203,6 +1233,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         gender,
         dateOfBirth: dateOfBirth.slice(0, 20),
         cniNumber: cniNumber.trim().toUpperCase().slice(0, 40),
+        nationality: finalNationality,
         phone: phone.trim().slice(0, 30),
         email: (email.trim() || actor.email || '').slice(0, 160),
         photoUrl: safePhotoUrl,
@@ -1580,9 +1611,66 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
                 maxLength={40}
                 value={cniNumber}
                 onChange={(e) => setCniNumber(e.target.value)}
-                placeholder="Ex: CI01880208773"
+                placeholder={
+                  nationalityMode === 'autre'
+                    ? 'Ex: N° Passeport / Carte consulaire / Titre'
+                    : 'Ex: CI01880208773'
+                }
                 className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
               />
+              <div className="mt-2 space-y-2">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="public-adhesion-nationality-mode"
+                      checked={nationalityMode === 'ci'}
+                      onChange={() => {
+                        setNationalityMode('ci');
+                        setNationality(DEFAULT_NATIONALITY);
+                      }}
+                      className="accent-[#0E7C3A]"
+                    />
+                    <span>Côte d&apos;Ivoire</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="public-adhesion-nationality-mode"
+                      checked={nationalityMode === 'autre'}
+                      onChange={() => {
+                        setNationalityMode('autre');
+                        if (nationality === DEFAULT_NATIONALITY) {
+                          setNationality('');
+                        }
+                      }}
+                      className="accent-[#0E7C3A]"
+                    />
+                    <span className="font-semibold text-slate-900">Autre (autre nationalité)</span>
+                  </label>
+                </div>
+
+                {nationalityMode === 'autre' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Pays de nationalité *
+                    </label>
+                    <select
+                      required
+                      value={nationality}
+                      onChange={(e) => setNationality(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
+                    >
+                      <option value="">-- Sélectionner un pays --</option>
+                      {ALL_WORLD_COUNTRIES.map((country) => (
+                        <option key={country} value={country}>
+                          {country}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div>

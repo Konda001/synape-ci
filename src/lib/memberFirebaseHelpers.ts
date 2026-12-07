@@ -31,13 +31,29 @@ export function getRegionRoutingDocId(
   return `reg_${fallback || 'NATIONAL'}`;
 }
 
-export function buildCniLockKey(cniNumber: string): string {
+export function buildCniLockKey(cniNumber: string, nationality?: string): string {
   const cleaned = cniNumber
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '');
   if (!cleaned) return '';
-  return `CNI-${cleaned.slice(0, 48)}`;
+
+  const nat = (nationality || '').trim();
+  if (!nat || nat === "Côte d'Ivoire") {
+    return `CNI-${cleaned.slice(0, 48)}`;
+  }
+
+  const natSlug = nat
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '')
+    .slice(0, 16);
+
+  if (!natSlug) {
+    return `CNI-${cleaned.slice(0, 48)}`;
+  }
+  return `CNI-${natSlug}-${cleaned.slice(0, 36)}`;
 }
 
 const SAFE_PHOTO_URL_PATTERNS = [

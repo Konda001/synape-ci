@@ -19,6 +19,7 @@ import {
   scopeMembersForUser,
 } from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
+import { ALL_WORLD_COUNTRIES, DEFAULT_NATIONALITY } from '../../data/countries';
 import {
   buildMemberMatricule,
   CardRequest,
@@ -76,6 +77,8 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
   const [gender, setGender] = useState<'M' | 'F'>('M');
   const [dateOfBirth, setDateOfBirth] = useState('1988-06-15');
   const [cniNumber, setCniNumber] = useState('');
+  const [nationalityMode, setNationalityMode] = useState<'ci' | 'autre'>('ci');
+  const [nationality, setNationality] = useState(DEFAULT_NATIONALITY);
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [region, setRegion] = useState(defaultRegion);
@@ -179,18 +182,24 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     currentUser?.assignedSection,
   ]);
 
+  const resolvedNationality =
+    nationalityMode === 'autre' ? nationality.trim() : DEFAULT_NATIONALITY;
+
   // Real-time anti-duplicate check
   const duplicateMatch = useMemo(() => {
     const cleanCni = cniNumber.trim().toUpperCase();
     const cleanPhone = phone.replace(/\s+/g, '');
     const cleanEmail = email.trim().toLowerCase();
+    const targetNat = resolvedNationality || DEFAULT_NATIONALITY;
     return members.find(
       (m) =>
-        (cleanCni.length >= 4 && m.cniNumber.toUpperCase() === cleanCni) ||
+        (cleanCni.length >= 4 &&
+          m.cniNumber.toUpperCase() === cleanCni &&
+          (m.nationality || DEFAULT_NATIONALITY) === targetNat) ||
         (cleanPhone.length >= 8 && m.phone.replace(/\s+/g, '') === cleanPhone) ||
         (cleanEmail.length >= 5 && m.email.toLowerCase() === cleanEmail),
     );
-  }, [members, cniNumber, phone, email]);
+  }, [members, cniNumber, resolvedNationality, phone, email]);
 
   const scopedMembers = useMemo(
     () => scopeMembersForUser(members, currentUser, firebaseEmail),
@@ -218,10 +227,18 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     if (!currentUser) return;
     setFeedback(null);
 
+    if (nationalityMode === 'autre' && !nationality.trim()) {
+      setFeedback({
+        type: 'err',
+        text: 'Veuillez sélectionner le pays de nationalité du membre dans la liste déroulante.',
+      });
+      return;
+    }
+
     if (settings?.strictDuplicateCheck !== false && duplicateMatch) {
       setFeedback({
         type: 'err',
-        text: `Doublon détecté : ${duplicateMatch.lastName} ${duplicateMatch.firstName} (${duplicateMatch.matricule || 'En attente'}) utilise déjà ce numéro CNI, téléphone ou email.`,
+        text: `Doublon détecté : ${duplicateMatch.lastName} ${duplicateMatch.firstName} (${duplicateMatch.matricule || 'En attente'}) utilise déjà ce numéro de pièce, téléphone ou email.`,
       });
       return;
     }
@@ -233,7 +250,10 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     const logId = `log-ins-${nowTs}`;
     const safePhotoUrl = sanitizePhotoUrlForFirestore(photoChoice, EDUCATOR_PORTRAITS.maleSenior);
     const safeSignatureUrl = sanitizeOptionalSignatureUrlForFirestore(memberSignatureUrl);
-    const cniKey = buildCniLockKey(cniNumber);
+    const finalNationality = (
+      nationalityMode === 'autre' ? nationality.trim() : DEFAULT_NATIONALITY
+    ).slice(0, 80);
+    const cniKey = buildCniLockKey(cniNumber, finalNationality);
 
     try {
       let canCreateCniLock = Boolean(cniKey);
@@ -287,6 +307,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         gender,
         dateOfBirth,
         cniNumber: cniNumber.trim().toUpperCase(),
+        nationality: finalNationality,
         phone: phone.trim(),
         email: email.trim(),
         photoUrl: safePhotoUrl,
@@ -371,6 +392,8 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       setFirstName('');
       setLastName('');
       setCniNumber('');
+      setNationalityMode('ci');
+      setNationality(DEFAULT_NATIONALITY);
       setPhone('');
       setEmail('');
       setEstablishment('');
@@ -732,7 +755,11 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                       {m.functionTitle} · {m.establishment}
                     </div>
                     <div className="text-xs text-slate-500 font-mono-tabular">
-                      CNI : {m.cniNumber} · Tél : {m.phone} · {m.region} / {m.section}
+                      CNI : {m.cniNumber}
+                      {m.nationality && m.nationality !== DEFAULT_NATIONALITY
+                        ? ` (${m.nationality})`
+                        : ''}{' '}
+                      · Tél : {m.phone} · {m.region} / {m.section}
                       {m.teachingStartDate
                         ? ` · Début ens. : ${m.teachingStartDate} (${computeTeachingSeniorityLabel(m.teachingStartDate)})`
                         : ''}
@@ -841,9 +868,66 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 required
                 value={cniNumber}
                 onChange={(e) => setCniNumber(e.target.value)}
-                placeholder="Ex: CI01880208773"
+                placeholder={
+                  nationalityMode === 'autre'
+                    ? 'Ex: N° Passeport / Carte consulaire / Titre'
+                    : 'Ex: CI01880208773'
+                }
                 className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
               />
+              <div className="mt-2 space-y-2">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="inscription-nationality-mode"
+                      checked={nationalityMode === 'ci'}
+                      onChange={() => {
+                        setNationalityMode('ci');
+                        setNationality(DEFAULT_NATIONALITY);
+                      }}
+                      className="accent-[#0E7C3A]"
+                    />
+                    <span>Côte d&apos;Ivoire</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="inscription-nationality-mode"
+                      checked={nationalityMode === 'autre'}
+                      onChange={() => {
+                        setNationalityMode('autre');
+                        if (nationality === DEFAULT_NATIONALITY) {
+                          setNationality('');
+                        }
+                      }}
+                      className="accent-[#0E7C3A]"
+                    />
+                    <span className="font-semibold text-slate-900">Autre (autre nationalité)</span>
+                  </label>
+                </div>
+
+                {nationalityMode === 'autre' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Pays de nationalité *
+                    </label>
+                    <select
+                      required
+                      value={nationality}
+                      onChange={(e) => setNationality(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
+                    >
+                      <option value="">-- Sélectionner un pays --</option>
+                      {ALL_WORLD_COUNTRIES.map((country) => (
+                        <option key={country} value={country}>
+                          {country}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
