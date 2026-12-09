@@ -10,7 +10,7 @@ import { VerificationSeal3D } from '../three/VerificationSeal3D';
 import { CardStatusText, MemberStatusText } from '../ui/SynapeciCrest';
 
 export const VerificationView: React.FC = () => {
-  const [queryInput, setQueryInput] = useState('QR-SYNAPE-CI-2014-00001');
+  const [queryInput, setQueryInput] = useState('QR-SYNAPE-CI-14-00001');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<CardVerification | null>(null);
   const [status, setStatus] = useState<'idle' | 'valid' | 'revoked' | 'not_found'>('idle');
@@ -72,7 +72,7 @@ export const VerificationView: React.FC = () => {
   };
 
   useEffect(() => {
-    verifyCode('QR-SYNAPE-CI-2014-00001');
+    verifyCode('QR-SYNAPE-CI-14-00001');
     return () => {
       stopCamera();
     };
@@ -183,7 +183,7 @@ export const VerificationView: React.FC = () => {
                 <input
                   value={queryInput}
                   onChange={(e) => setQueryInput(e.target.value)}
-                  placeholder="SYNAPE-CI-2014-00001 ou QR-SYNAPE-CI-..."
+                  placeholder="SYNAPE-CI-14-00001 ou QR-SYNAPE-CI-..."
                   className="w-full pl-9 pr-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0E7C3A]"
                 />
               </div>

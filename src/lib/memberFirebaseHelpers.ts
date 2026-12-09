@@ -1,10 +1,22 @@
-import { doc, getDoc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  runTransaction,
+  serverTimestamp,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import { IVORY_COAST_REGIONS } from '../data/ivoryCoastRegions';
 import {
+  buildSequenceLockKey,
   CardRequest,
   CotisationRecord,
+  extractMatriculeSequenceNumber,
+  extractTeachingStartYear2,
   MemberDossier,
+  PublicMemberCounter,
   RegionGeoNode,
+  resolveMatriculePrefix,
   StructureUnit,
   UserAccount,
   UserRole,
@@ -604,5 +616,229 @@ export function findOpenCardRequestForMember(
   return requests.find(
     (r) => r.memberId === memberId && r.status !== 'remise' && r.status !== 'rejetee',
   );
+}
+
+export class DuplicateCniError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DuplicateCniError';
+  }
+}
+
+export interface EnrollMemberTransactionParams {
+  memberId: string;
+  cardReqId?: string;
+  logId: string;
+  actorUid: string;
+  cniKey: string;
+  cniNumber: string;
+  strictDuplicateCheck: boolean;
+  matriculePrefix: string;
+  teachingStartDate: string;
+  visibleMembers: MemberDossier[];
+  memberPayloadWithoutMatricule: Record<string, unknown>;
+  cardRequestPayloadWithoutMatricule?: Record<string, unknown>;
+  auditLogFactory: (assignedMatricule: string) => Record<string, unknown>;
+}
+
+/**
+ * Atomically reserves an unused progressive sequence number (`SEQ-XXXXX` in `/sequence_locks`)
+ * and creates the member dossier + card request + CNI lock + counter update inside a single
+ * Firestore transaction so two concurrent or cross-account registrations can never share the same
+ * progressive registration number.
+ */
+export async function enrollMemberWithUniqueSequence(
+  params: EnrollMemberTransactionParams,
+): Promise<{ assignedMatricule: string; assignedSeq: number }> {
+  const {
+    memberId,
+    cardReqId,
+    logId,
+    actorUid,
+    cniKey,
+    cniNumber,
+    strictDuplicateCheck,
+    matriculePrefix,
+    teachingStartDate,
+    visibleMembers,
+    memberPayloadWithoutMatricule,
+    cardRequestPayloadWithoutMatricule,
+    auditLogFactory,
+  } = params;
+
+  const cleanPrefix = resolveMatriculePrefix(matriculePrefix);
+  const teachingYear2 = extractTeachingStartYear2(teachingStartDate, new Date().getFullYear());
+
+  const visibleUsedSeqs = new Set<number>();
+  let visibleMaxSeq = 0;
+  for (const m of visibleMembers) {
+    const parsed = extractMatriculeSequenceNumber(m.matricule);
+    if (parsed !== null && parsed > 0 && parsed < 99999) {
+      visibleUsedSeqs.add(parsed);
+      if (parsed > visibleMaxSeq) visibleMaxSeq = parsed;
+    }
+  }
+
+  return runTransaction(db, async (tx) => {
+    // 1. All reads MUST occur before any writes in a Firestore transaction
+    const cniRef = cniKey ? doc(db, 'cni_locks', cniKey) : null;
+    const cniSnap = cniRef ? await tx.get(cniRef) : null;
+    let canCreateCniLock = Boolean(cniRef);
+
+    if (cniSnap && cniSnap.exists()) {
+      canCreateCniLock = false;
+      if (strictDuplicateCheck) {
+        throw new DuplicateCniError(
+          `Ce numéro CNI (${cniNumber.trim().toUpperCase()}) est déjà associé à un dossier enregistré dans le registre national SYNAPE-CI.`,
+        );
+      }
+    }
+
+    const counterRef = doc(db, 'public_stats', 'member_counter');
+    const counterSnap = await tx.get(counterRef);
+    let prevReg = 0;
+    let prevIssued = 0;
+    let prevSeq = 0;
+    if (counterSnap.exists()) {
+      const cData = counterSnap.data() as PublicMemberCounter;
+      prevReg = Number(cData.registeredCount) || 0;
+      prevIssued = Number(cData.issuedCount) || 0;
+      prevSeq = Number(cData.lastSequence) || 0;
+    }
+
+    let candidateSeq = Math.max(prevSeq, prevReg, visibleMaxSeq, visibleMembers.length) + 1;
+    let selectedSeq = 0;
+    let selectedSeqKey = '';
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      while (visibleUsedSeqs.has(candidateSeq)) {
+        candidateSeq += 1;
+      }
+      const seqKey = buildSequenceLockKey(candidateSeq);
+      const lockSnap = await tx.get(doc(db, 'sequence_locks', seqKey));
+      if (!lockSnap.exists()) {
+        selectedSeq = candidateSeq;
+        selectedSeqKey = seqKey;
+        break;
+      }
+      candidateSeq += 1;
+    }
+
+    if (!selectedSeq || !selectedSeqKey) {
+      throw new Error(
+        "Impossible de réserver un numéro d'ordre progressif unique pour le moment. Réessayez dans un instant.",
+      );
+    }
+
+    const seq5 = String(selectedSeq).padStart(5, '0');
+    const assignedMatricule = `${cleanPrefix}-${teachingYear2}-${seq5}`;
+
+    // 2. All writes after reads
+    tx.set(doc(db, 'members', memberId), {
+      ...memberPayloadWithoutMatricule,
+      matricule: assignedMatricule,
+    });
+
+    tx.set(doc(db, 'sequence_locks', selectedSeqKey), {
+      seqKey: selectedSeqKey,
+      sequenceNumber: selectedSeq,
+      memberId,
+      ownerUid: actorUid,
+      createdAt: serverTimestamp(),
+    });
+
+    if (canCreateCniLock && cniRef && cniKey) {
+      tx.set(cniRef, {
+        cniKey,
+        ownerUid: actorUid,
+        memberId,
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    if (cardReqId && cardRequestPayloadWithoutMatricule) {
+      tx.set(doc(db, 'card_requests', cardReqId), {
+        ...cardRequestPayloadWithoutMatricule,
+        matricule: assignedMatricule,
+      });
+    }
+
+    tx.set(doc(db, 'audit_logs', logId), auditLogFactory(assignedMatricule));
+
+    if (!counterSnap.exists()) {
+      tx.set(counterRef, {
+        id: 'member_counter',
+        registeredCount: 1,
+        issuedCount: 0,
+        lastSequence: Math.min(selectedSeq, 1),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const nextLastSeq = Math.min(
+        Math.max(prevSeq, selectedSeq),
+        Math.max(prevSeq + 100, prevReg + 100),
+      );
+      tx.set(counterRef, {
+        id: 'member_counter',
+        registeredCount: prevReg + 1,
+        issuedCount: prevIssued,
+        lastSequence: nextLastSeq,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return { assignedMatricule, assignedSeq: selectedSeq };
+  });
+}
+
+/**
+ * Ensures `/sequence_locks/SEQ-XXXXX` exists for every member in the registry (SG only),
+ * preventing any future enrollment from colliding with existing progressive sequences.
+ */
+export async function ensureSequenceLocksForMembers(
+  members: MemberDossier[],
+  actorUid: string,
+): Promise<number> {
+  if (!actorUid || members.length === 0) return 0;
+
+  const missingOrMismatched: { seqKey: string; seq: number; memberId: string }[] = [];
+
+  await Promise.all(
+    members.map(async (m) => {
+      const seq = extractMatriculeSequenceNumber(m.matricule);
+      if (!seq || seq <= 0 || seq >= 99999) return;
+      const seqKey = buildSequenceLockKey(seq);
+      if (!seqKey) return;
+      try {
+        const snap = await getDoc(doc(db, 'sequence_locks', seqKey));
+        const existingMemberId = snap.exists() ? (snap.data() as { memberId?: string }).memberId : '';
+        if (!snap.exists() || existingMemberId !== m.id) {
+          missingOrMismatched.push({ seqKey, seq, memberId: m.id });
+        }
+      } catch {
+        // ignore read error
+      }
+    }),
+  );
+
+  if (missingOrMismatched.length === 0) return 0;
+
+  let written = 0;
+  for (let i = 0; i < missingOrMismatched.length; i += 400) {
+    const chunk = missingOrMismatched.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const item of chunk) {
+      batch.set(doc(db, 'sequence_locks', item.seqKey), {
+        seqKey: item.seqKey,
+        sequenceNumber: item.seq,
+        memberId: item.memberId,
+        ownerUid: actorUid,
+        createdAt: serverTimestamp(),
+      });
+      written += 1;
+    }
+    await batch.commit();
+  }
+  return written;
 }
 

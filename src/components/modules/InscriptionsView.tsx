@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileCheck2, UserPlus, XCircle } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db, withFirestoreRetry } from '../../lib/firebase';
 import { resolveAssetUrl } from '../../lib/assetUrl';
 import {
   buildCniLockKey,
+  DuplicateCniError,
+  enrollMemberWithUniqueSequence,
   resolveAuthorizedUidsForRegion,
   sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
@@ -16,19 +18,21 @@ import {
 import {
   canEnrollMembers,
   canValidateDossiers,
+  isSecretaryGeneral,
   scopeMembersForUser,
 } from '../../lib/rbac';
 import { EDUCATOR_PORTRAITS, IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import { ALL_WORLD_COUNTRIES, DEFAULT_NATIONALITY } from '../../data/countries';
 import {
-  buildMemberMatricule,
+  buildSequenceLockKey,
   CardRequest,
   CardTemplateId,
   computeCardExpiryDate,
   computeNextSequentialMemberNumber,
   computeTeachingSeniorityLabel,
+  extractIsoDateFromFirestore,
   extractMatriculeSequenceNumber,
-  extractTeachingStartYear,
+  extractTeachingStartYear2,
   MemberDossier,
   PlatformSettings,
   PublicMemberCounter,
@@ -130,7 +134,11 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     () =>
       computeNextSequentialMemberNumber(
         members.map((m) => m.matricule),
-        liveCounter?.lastSequence ?? 0,
+        Math.max(
+          liveCounter?.lastSequence ?? 0,
+          liveCounter?.registeredCount ?? 0,
+          members.length,
+        ),
       ),
     [members, liveCounter],
   );
@@ -256,26 +264,6 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     const cniKey = buildCniLockKey(cniNumber, finalNationality);
 
     try {
-      let canCreateCniLock = Boolean(cniKey);
-      if (cniKey) {
-        try {
-          const lockSnap = await getDoc(doc(db, 'cni_locks', cniKey));
-          if (lockSnap.exists()) {
-            canCreateCniLock = false;
-            if (settings?.strictDuplicateCheck !== false) {
-              setSubmitting(false);
-              setFeedback({
-                type: 'err',
-                text: `Doublon national CNI détecté : le numéro ${cniNumber.trim().toUpperCase()} existe déjà dans le registre SYNAPE-CI.`,
-              });
-              return;
-            }
-          }
-        } catch {
-          canCreateCniLock = false;
-        }
-      }
-
       const authorizedUids = await resolveAuthorizedUidsForRegion(
         region,
         currentUser.uid,
@@ -283,106 +271,84 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         activeRegions,
       );
 
-      let prevReg = 0;
-      let prevIssued = 0;
-      let prevSeq = 0;
-      try {
-        const counterSnap = await getDoc(doc(db, 'public_stats', 'member_counter'));
-        if (counterSnap.exists()) {
-          const cData = counterSnap.data() as PublicMemberCounter;
-          prevReg = Number(cData.registeredCount) || 0;
-          prevIssued = Number(cData.issuedCount) || 0;
-          prevSeq = Number(cData.lastSequence) || 0;
-        }
-      } catch {
-        // fallback to 0
-      }
-
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'members', memberId), {
-        id: memberId,
-        matricule: '',
-        firstName: firstName.trim(),
-        lastName: lastName.trim().toUpperCase(),
-        gender,
-        dateOfBirth,
-        cniNumber: cniNumber.trim().toUpperCase(),
-        nationality: finalNationality,
-        phone: phone.trim(),
-        email: email.trim(),
-        photoUrl: safePhotoUrl,
-        memberSignatureUrl: safeSignatureUrl,
-        region,
-        department,
-        section,
-        establishment: establishment.trim(),
-        functionTitle: functionTitle.trim(),
-        teachingStartDate: teachingStartDate.slice(0, 20),
-        staffCategory,
-        status: 'en_attente',
-        cardStatus: 'non_emise',
-        cardTemplate,
-        cardRequested: true,
-        qrToken: '',
-        createdBy: currentUser.uid,
-        authorizedUids,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (canCreateCniLock && cniKey) {
-        batch.set(doc(db, 'cni_locks', cniKey), {
-          cniKey,
-          ownerUid: currentUser.uid,
+      const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+      const { assignedMatricule } = await withFirestoreRetry(() =>
+        enrollMemberWithUniqueSequence({
           memberId,
-          createdAt: serverTimestamp(),
-        });
-      }
+          cardReqId,
+          logId,
+          actorUid: currentUser.uid,
+          cniKey,
+          cniNumber,
+          strictDuplicateCheck: settings?.strictDuplicateCheck !== false,
+          matriculePrefix: prefix,
+          teachingStartDate,
+          visibleMembers: members,
+          memberPayloadWithoutMatricule: {
+            id: memberId,
+            firstName: firstName.trim(),
+            lastName: lastName.trim().toUpperCase(),
+            gender,
+            dateOfBirth,
+            cniNumber: cniNumber.trim().toUpperCase(),
+            nationality: finalNationality,
+            phone: phone.trim(),
+            email: email.trim(),
+            photoUrl: safePhotoUrl,
+            memberSignatureUrl: safeSignatureUrl,
+            region,
+            department,
+            section,
+            establishment: establishment.trim(),
+            functionTitle: functionTitle.trim(),
+            teachingStartDate: teachingStartDate.slice(0, 20),
+            staffCategory,
+            status: 'en_attente',
+            cardStatus: 'non_emise',
+            cardTemplate,
+            cardRequested: true,
+            qrToken: '',
+            createdBy: currentUser.uid,
+            authorizedUids,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          cardRequestPayloadWithoutMatricule: {
+            id: cardReqId,
+            memberId,
+            fullName: `${lastName.trim().toUpperCase()} ${firstName.trim()}`.slice(0, 160),
+            region,
+            section,
+            establishment: establishment.trim().slice(0, 140),
+            functionTitle: functionTitle.trim().slice(0, 80),
+            photoUrl: safePhotoUrl,
+            memberSignatureUrl: safeSignatureUrl,
+            cardTemplate,
+            requestType: 'premiere_carte',
+            status: 'en_attente',
+            notes: 'Demande de carte créée lors de l’enrôlement en section/délégation.',
+            rejectionReason: '',
+            requestedBy: currentUser.uid,
+            authorizedUids,
+            processedBy: '',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          auditLogFactory: (assigned) => ({
+            id: logId,
+            action: 'DEPOT_ADHESION',
+            targetType: 'membre',
+            targetId: memberId,
+            summary: `Nouvelle demande d'adhésion enregistrée pour ${lastName.toUpperCase()} ${firstName} (${assigned} · ${region}).`,
+            actorUid: currentUser.uid,
+            actorName: currentUser.displayName,
+            actorRole: currentUser.role,
+            region,
+            createdAt: serverTimestamp(),
+          }),
+        }),
+      );
 
-      batch.set(doc(db, 'card_requests', cardReqId), {
-        id: cardReqId,
-        memberId,
-        matricule: '',
-        fullName: `${lastName.trim().toUpperCase()} ${firstName.trim()}`.slice(0, 160),
-        region,
-        section,
-        establishment: establishment.trim().slice(0, 140),
-        functionTitle: functionTitle.trim().slice(0, 80),
-        photoUrl: safePhotoUrl,
-        memberSignatureUrl: safeSignatureUrl,
-        cardTemplate,
-        requestType: 'premiere_carte',
-        status: 'en_attente',
-        notes: 'Demande de carte créée lors de l’enrôlement en section/délégation.',
-        rejectionReason: '',
-        requestedBy: currentUser.uid,
-        authorizedUids,
-        processedBy: '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      batch.set(doc(db, 'audit_logs', logId), {
-        id: logId,
-        action: 'DEPOT_ADHESION',
-        targetType: 'membre',
-        targetId: memberId,
-        summary: `Nouvelle demande d'adhésion enregistrée pour ${lastName.toUpperCase()} ${firstName} (${region}).`,
-        actorUid: currentUser.uid,
-        actorName: currentUser.displayName,
-        actorRole: currentUser.role,
-        region,
-        createdAt: serverTimestamp(),
-      });
-
-      await withFirestoreRetry(() => batch.commit());
-      void setDoc(doc(db, 'public_stats', 'member_counter'), {
-        id: 'member_counter',
-        registeredCount: prevReg + 1,
-        issuedCount: prevIssued,
-        lastSequence: prevSeq,
-        updatedAt: serverTimestamp(),
-      }).catch(() => undefined);
       const submittedFullName = `${lastName.trim().toUpperCase()} ${firstName.trim()}`;
       const submittedEmail = email.trim();
       const submittedPhone = phone.trim();
@@ -400,8 +366,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       setFunctionTitle('');
       setTeachingStartDate('');
       setMemberSignatureUrl('');
-      const okMsg =
-        "Dossier d'adhésion et demande de carte enregistrés en attente de validation. Aucune carte ne sera produite avant contrôle.";
+      const okMsg = `Dossier d'adhésion (${assignedMatricule}) et demande de carte enregistrés en attente de validation. Aucune carte ne sera produite avant contrôle.`;
       setFeedback({ type: 'ok', text: okMsg });
       setSubTab('queue');
 
@@ -413,7 +378,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         memberPhone: submittedPhone,
         requestType: 'premiere_carte',
         requestTypeLabel: 'Première carte officielle',
-        matricule: '',
+        matricule: assignedMatricule,
         region: submittedRegion,
         section: submittedSection,
         notes: 'Demande de carte créée lors de l’enrôlement en section/délégation.',
@@ -422,11 +387,20 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
       setScreenNotification({
         type: 'success',
         title: "Dossier d'adhésion & demande de carte enregistrés",
-        message: `${submittedFullName} (${submittedRegion})`,
+        message: `${submittedFullName} · ${assignedMatricule} (${submittedRegion})`,
         requestId: cardReqId,
         delivery,
       });
     } catch (error) {
+      if (error instanceof DuplicateCniError) {
+        setFeedback({ type: 'err', text: error.message });
+        setScreenNotification({
+          type: 'error',
+          title: 'Doublon national CNI détecté',
+          message: error.message,
+        });
+        return;
+      }
       const friendly = formatFriendlyFirestoreError(error);
       setFeedback({ type: 'err', text: friendly });
       setScreenNotification({
@@ -443,35 +417,34 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
     if (!currentUser) return;
     setProcessingId(member.id);
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+    const isSg = isSecretaryGeneral(currentUser, firebaseEmail);
+    const isElevatedCounterRole =
+      isSg ||
+      currentUser.role === 'admin_national' ||
+      currentUser.role === 'responsable_regional';
 
-    let prevReg = 0;
-    let prevIssued = 0;
-    let prevSeq = 0;
-    try {
-      const counterSnap = await getDoc(doc(db, 'public_stats', 'member_counter'));
-      if (counterSnap.exists()) {
-        const cData = counterSnap.data() as PublicMemberCounter;
-        prevReg = Number(cData.registeredCount) || 0;
-        prevIssued = Number(cData.issuedCount) || 0;
-        prevSeq = Number(cData.lastSequence) || 0;
+    const otherUsedSeqs = new Set<number>();
+    let otherMaxSeq = 0;
+    for (const m of members) {
+      if (m.id === member.id) continue;
+      const parsed = extractMatriculeSequenceNumber(m.matricule);
+      if (parsed !== null && parsed > 0 && parsed < 99999) {
+        otherUsedSeqs.add(parsed);
+        if (parsed > otherMaxSeq) otherMaxSeq = parsed;
       }
-    } catch {
-      // ignore read failure
     }
-
-    const matricule = buildMemberMatricule(
-      prefix,
-      member.teachingStartDate,
-      members.map((m) => m.matricule),
-      member.createdAt || new Date(),
-      prevSeq,
-    );
-    const qrToken = `QR-${matricule}`;
 
     const today = new Date();
     const todayIso = today.toISOString().slice(0, 10);
     const expiryIso = computeCardExpiryDate(today, settings?.cardValidityYears || 3);
     const preferredTemplate: CardTemplateId = 'modele_1';
+    const linkedPendingRequests = cardRequests.filter(
+      (r) => r.memberId === member.id && r.status === 'en_attente',
+    );
+    const yearFallback =
+      Number((extractIsoDateFromFirestore(member.createdAt) || todayIso).slice(0, 4)) ||
+      today.getFullYear();
+    const teachingYear2 = extractTeachingStartYear2(member.teachingStartDate, yearFallback);
 
     try {
       const authorizedUids = await resolveAuthorizedUidsForRegion(
@@ -481,77 +454,188 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
         activeRegions,
       );
 
-      const assignedSeq = extractMatriculeSequenceNumber(matricule) ?? prevSeq + 1;
-      const batch = writeBatch(db);
-
-      batch.update(doc(db, 'members', member.id), {
-        status: 'actif',
-        cardStatus: 'a_produire',
-        cardTemplate: preferredTemplate,
-        matricule,
-        qrToken,
-        authorizedUids,
-        validatedBy: currentUser.displayName,
-        validatedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      batch.set(doc(db, 'card_verifications', qrToken), {
-        qrToken,
-        matricule,
-        fullName: `${member.lastName} ${member.firstName}`,
-        region: member.region,
-        section: member.section,
-        establishment: member.establishment,
-        functionTitle: member.functionTitle,
-        photoUrl: member.photoUrl,
-        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
-        memberStatus: 'actif',
-        cardStatus: 'a_produire',
-        cardTemplate: preferredTemplate,
-        ownerUid: member.createdBy,
-        issuedAt: todayIso,
-        expiresAt: expiryIso,
-        updatedAt: serverTimestamp(),
-      });
-
-      const linkedPendingRequests = cardRequests.filter(
-        (r) => r.memberId === member.id && r.status === 'en_attente',
-      );
-      for (const req of linkedPendingRequests) {
-        batch.update(doc(db, 'card_requests', req.id), {
-          matricule,
-          status: 'en_production',
-          photoUrl: member.photoUrl,
-          memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
-          processedBy: currentUser.displayName,
-          authorizedUids,
-          updatedAt: serverTimestamp(),
-        });
-      }
-
       const logId = `log-val-${Date.now()}`;
-      batch.set(doc(db, 'audit_logs', logId), {
-        id: logId,
-        action: 'VALIDATION_ADHESION',
-        targetType: 'membre',
-        targetId: member.id,
-        summary: `Validation du dossier ${member.lastName} ${member.firstName} · Attribution du matricule permanent ${matricule}.`,
-        actorUid: currentUser.uid,
-        actorName: currentUser.displayName,
-        actorRole: currentUser.role,
-        region: member.region,
-        createdAt: serverTimestamp(),
-      });
+      const { matricule } = await withFirestoreRetry(() =>
+        runTransaction(db, async (tx) => {
+          // 1. All reads before any writes
+          const counterRef = doc(db, 'public_stats', 'member_counter');
+          const counterSnap = await tx.get(counterRef);
+          let prevReg = 0;
+          let prevIssued = 0;
+          let prevSeq = 0;
+          if (counterSnap.exists()) {
+            const cData = counterSnap.data() as PublicMemberCounter;
+            prevReg = Number(cData.registeredCount) || 0;
+            prevIssued = Number(cData.issuedCount) || 0;
+            prevSeq = Number(cData.lastSequence) || 0;
+          }
 
-      await withFirestoreRetry(() => batch.commit());
-      await setDoc(doc(db, 'public_stats', 'member_counter'), {
-        id: 'member_counter',
-        registeredCount: Math.max(prevReg, members.length),
-        issuedCount: prevIssued + 1,
-        lastSequence: Math.max(prevSeq, assignedSeq),
-        updatedAt: serverTimestamp(),
-      }).catch(() => undefined);
+          const existingSeq = extractMatriculeSequenceNumber(member.matricule);
+          let selectedSeq = 0;
+          let selectedSeqKey = '';
+          let lockExists = false;
+          let lockOwnedByThisMember = false;
+
+          if (
+            existingSeq !== null &&
+            existingSeq > 0 &&
+            existingSeq < 99999 &&
+            !otherUsedSeqs.has(existingSeq)
+          ) {
+            const existingSeqKey = buildSequenceLockKey(existingSeq);
+            const existingLockSnap = await tx.get(doc(db, 'sequence_locks', existingSeqKey));
+            if (!existingLockSnap.exists()) {
+              selectedSeq = existingSeq;
+              selectedSeqKey = existingSeqKey;
+              lockExists = false;
+              lockOwnedByThisMember = false;
+            } else if ((existingLockSnap.data() as { memberId?: string })?.memberId === member.id) {
+              selectedSeq = existingSeq;
+              selectedSeqKey = existingSeqKey;
+              lockExists = true;
+              lockOwnedByThisMember = true;
+            }
+          }
+
+          if (!selectedSeq) {
+            let candidateSeq = Math.max(prevSeq, prevReg, otherMaxSeq, members.length) + 1;
+            for (let attempt = 0; attempt < 40; attempt++) {
+              while (otherUsedSeqs.has(candidateSeq)) {
+                candidateSeq += 1;
+              }
+              const seqKey = buildSequenceLockKey(candidateSeq);
+              const lockSnap = await tx.get(doc(db, 'sequence_locks', seqKey));
+              if (!lockSnap.exists()) {
+                selectedSeq = candidateSeq;
+                selectedSeqKey = seqKey;
+                lockExists = false;
+                lockOwnedByThisMember = false;
+                break;
+              }
+              candidateSeq += 1;
+            }
+          }
+
+          if (!selectedSeq || !selectedSeqKey) {
+            throw new Error(
+              "Impossible d'attribuer un numéro d'ordre progressif unique pour le moment. Réessayez.",
+            );
+          }
+
+          let oldLockToDeleteRef: ReturnType<typeof doc> | null = null;
+          if (isSg && existingSeq !== null && existingSeq !== selectedSeq && !otherUsedSeqs.has(existingSeq)) {
+            const oldKey = buildSequenceLockKey(existingSeq);
+            if (oldKey && oldKey !== selectedSeqKey) {
+              const oldRef = doc(db, 'sequence_locks', oldKey);
+              const oldSnap = await tx.get(oldRef);
+              if (oldSnap.exists() && (oldSnap.data() as { memberId?: string })?.memberId === member.id) {
+                oldLockToDeleteRef = oldRef;
+              }
+            }
+          }
+
+          const finalMatricule = `${prefix}-${teachingYear2}-${String(selectedSeq).padStart(5, '0')}`;
+          const finalQrToken = `QR-${finalMatricule}`;
+
+          // 2. All writes after reads
+          tx.update(doc(db, 'members', member.id), {
+            status: 'actif',
+            cardStatus: 'a_produire',
+            cardTemplate: preferredTemplate,
+            matricule: finalMatricule,
+            qrToken: finalQrToken,
+            authorizedUids,
+            validatedBy: currentUser.displayName,
+            validatedAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          if (!lockExists || (isSg && !lockOwnedByThisMember)) {
+            tx.set(doc(db, 'sequence_locks', selectedSeqKey), {
+              seqKey: selectedSeqKey,
+              sequenceNumber: selectedSeq,
+              memberId: member.id,
+              ownerUid: currentUser.uid,
+              createdAt: serverTimestamp(),
+            });
+          }
+
+          if (oldLockToDeleteRef) {
+            tx.delete(oldLockToDeleteRef);
+          }
+
+          tx.set(doc(db, 'card_verifications', finalQrToken), {
+            qrToken: finalQrToken,
+            matricule: finalMatricule,
+            fullName: `${member.lastName} ${member.firstName}`,
+            region: member.region,
+            section: member.section,
+            establishment: member.establishment,
+            functionTitle: member.functionTitle,
+            photoUrl: member.photoUrl,
+            memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+            memberStatus: 'actif',
+            cardStatus: 'a_produire',
+            cardTemplate: preferredTemplate,
+            ownerUid: member.createdBy,
+            issuedAt: todayIso,
+            expiresAt: expiryIso,
+            updatedAt: serverTimestamp(),
+          });
+
+          for (const req of linkedPendingRequests) {
+            tx.update(doc(db, 'card_requests', req.id), {
+              matricule: finalMatricule,
+              status: 'en_production',
+              photoUrl: member.photoUrl,
+              memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+              processedBy: currentUser.displayName,
+              authorizedUids,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          tx.set(doc(db, 'audit_logs', logId), {
+            id: logId,
+            action: 'VALIDATION_ADHESION',
+            targetType: 'membre',
+            targetId: member.id,
+            summary: `Validation du dossier ${member.lastName} ${member.firstName} · Attribution du matricule permanent ${finalMatricule}.`,
+            actorUid: currentUser.uid,
+            actorName: currentUser.displayName,
+            actorRole: currentUser.role,
+            region: member.region,
+            createdAt: serverTimestamp(),
+          });
+
+          if (!counterSnap.exists()) {
+            tx.set(counterRef, {
+              id: 'member_counter',
+              registeredCount: isSg || currentUser.role === 'admin_national' ? members.length : 1,
+              issuedCount: 1,
+              lastSequence:
+                isSg || currentUser.role === 'admin_national'
+                  ? selectedSeq
+                  : Math.min(selectedSeq, 1),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const nextLastSeq = isElevatedCounterRole
+              ? Math.max(prevSeq, selectedSeq)
+              : Math.min(Math.max(prevSeq, selectedSeq), Math.max(prevSeq + 100, prevReg + 100));
+            tx.set(counterRef, {
+              id: 'member_counter',
+              registeredCount: Math.max(prevReg, members.length),
+              issuedCount: prevIssued + 1,
+              lastSequence: nextLastSeq,
+              updatedAt: serverTimestamp(),
+            });
+          }
+
+          return { matricule: finalMatricule, assignedSeq: selectedSeq };
+        }),
+      );
+
       const memberFullName = `${member.lastName} ${member.firstName}`;
       setFeedback({
         type: 'ok',
@@ -755,7 +839,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                       {m.functionTitle} · {m.establishment}
                     </div>
                     <div className="text-xs text-slate-500 font-mono-tabular">
-                      CNI : {m.cniNumber}
+                      {m.matricule ? `N° : ${m.matricule} · ` : ''}CNI : {m.cniNumber}
                       {m.nationality && m.nationality !== DEFAULT_NATIONALITY
                         ? ` (${m.nationality})`
                         : ''}{' '}
@@ -1059,7 +1143,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 Prochain numéro prévisionnel (actualisé toutes les 10 s) :{' '}
                 <span className="font-mono-tabular font-semibold text-[#0E7C3A]">
                   {resolveMatriculePrefix(settings?.matriculePrefix)}-
-                  {teachingStartDate.trim() ? extractTeachingStartYear(teachingStartDate) : 'AAAA'}-
+                  {teachingStartDate.trim() ? extractTeachingStartYear2(teachingStartDate) : 'AA'}-
                   {nextSeq5}
                 </span>
               </div>

@@ -33,13 +33,19 @@ import {
 import { IVORY_COAST_REGIONS } from '../../data/ivoryCoastRegions';
 import { DEFAULT_NATIONALITY } from '../../data/countries';
 import {
+  buildMemberMatricule,
+  buildProgressiveMatriculePlan,
+  buildSequenceLockKey,
   CardRequest,
   computeCardExpiryDate,
   computeTeachingSeniorityLabel,
   convertMatriculeWithTeachingYear,
   CotisationRecord,
   extractIsoDateFromFirestore,
+  extractMatriculeSequenceNumber,
   extractTeachingStartYear,
+  extractTeachingStartYear2,
+  findDuplicateSequenceMembers,
   matriculeMatchesTeachingYear,
   MemberDossier,
   MemberStatus,
@@ -171,17 +177,71 @@ export const MembersView: React.FC<MembersViewProps> = ({
   };
 
   const handleSyncMatriculeWithTeachingYear = async (member: MemberDossier) => {
-    if (!currentUser || !member.matricule) return;
+    if (!currentUser) return;
     setBusyId(member.id);
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
-    const nextMatricule = convertMatriculeWithTeachingYear(
-      member.matricule,
-      prefix,
+    const otherMatricules = members.filter((m) => m.id !== member.id).map((m) => m.matricule);
+    const otherUsedSeqs = new Set<number>();
+    for (const om of otherMatricules) {
+      const parsed = extractMatriculeSequenceNumber(om);
+      if (parsed !== null) otherUsedSeqs.add(parsed);
+    }
+
+    const initialMatricule = member.matricule
+      ? convertMatriculeWithTeachingYear(
+          member.matricule,
+          prefix,
+          member.teachingStartDate,
+          otherMatricules,
+          member.createdAt || member.validatedAt || new Date(),
+          members.length,
+        )
+      : buildMemberMatricule(
+          prefix,
+          member.teachingStartDate,
+          otherMatricules,
+          member.createdAt || member.validatedAt || new Date(),
+          members.length,
+        );
+
+    let candidateSeq = extractMatriculeSequenceNumber(initialMatricule) ?? members.length + 1;
+    let finalSeqKey = buildSequenceLockKey(candidateSeq);
+    let lockOwnedBySameMember = false;
+    let lockOwnedByOther = false;
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      while (otherUsedSeqs.has(candidateSeq)) {
+        candidateSeq += 1;
+      }
+      const testKey = buildSequenceLockKey(candidateSeq);
+      const lockSnap = testKey
+        ? await getDoc(doc(db, 'sequence_locks', testKey)).catch(() => null)
+        : null;
+      if (!lockSnap || !lockSnap.exists()) {
+        finalSeqKey = testKey;
+        lockOwnedBySameMember = false;
+        lockOwnedByOther = false;
+        break;
+      }
+      const existingMemberId = (lockSnap.data() as { memberId?: string })?.memberId;
+      if (existingMemberId === member.id) {
+        finalSeqKey = testKey;
+        lockOwnedBySameMember = true;
+        lockOwnedByOther = false;
+        break;
+      }
+      lockOwnedByOther = true;
+      candidateSeq += 1;
+    }
+
+    const regYear = extractIsoDateFromFirestore(member.createdAt || member.validatedAt)?.slice(0, 4);
+    const teachingYear2 = extractTeachingStartYear2(
       member.teachingStartDate,
-      members.map((m) => m.matricule),
-      member.createdAt || member.validatedAt || new Date(),
+      Number(regYear) || new Date().getFullYear(),
     );
-    const nextQrToken = `QR-${nextMatricule}`;
+    const nextMatricule = `${prefix}-${teachingYear2}-${String(candidateSeq).padStart(5, '0')}`;
+    const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
+    const nextQrToken = isValidated ? `QR-${nextMatricule}` : '';
     const issuedIso =
       extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
       new Date().toISOString().slice(0, 10);
@@ -196,109 +256,29 @@ export const MembersView: React.FC<MembersViewProps> = ({
         updatedAt: serverTimestamp(),
       });
 
-      batch.set(doc(db, 'card_verifications', nextQrToken), {
-        qrToken: nextQrToken,
-        matricule: nextMatricule,
-        fullName: `${member.lastName} ${member.firstName}`,
-        region: member.region,
-        section: member.section,
-        establishment: member.establishment,
-        functionTitle: member.functionTitle,
-        photoUrl: member.photoUrl,
-        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
-        memberStatus: member.status,
-        cardStatus: member.cardStatus,
-        cardTemplate: 'modele_1',
-        ownerUid: member.createdBy,
-        issuedAt: issuedIso,
-        expiresAt: expiresIso,
-        updatedAt: serverTimestamp(),
-      });
-
-      const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
-      for (const req of linkedReqs) {
-        batch.update(doc(db, 'card_requests', req.id), {
-          matricule: nextMatricule,
-          updatedAt: serverTimestamp(),
+      if (finalSeqKey && !lockOwnedBySameMember && (!lockOwnedByOther || allowRadiate)) {
+        batch.set(doc(db, 'sequence_locks', finalSeqKey), {
+          seqKey: finalSeqKey,
+          sequenceNumber: candidateSeq,
+          memberId: member.id,
+          ownerUid: currentUser.uid,
+          createdAt: serverTimestamp(),
         });
       }
 
-      const logId = `log-mat-${Date.now()}`;
-      batch.set(doc(db, 'audit_logs', logId), {
-        id: logId,
-        action: 'ACTUALISATION_MATRICULE_ANCIENNETE',
-        targetType: 'membre',
-        targetId: member.id,
-        summary: `Actualisation du matricule ${member.matricule} -> ${nextMatricule} (ancienneté ${extractTeachingStartYear(member.teachingStartDate)}).`.slice(
-          0,
-          300,
-        ),
-        actorUid: currentUser.uid,
-        actorName: currentUser.displayName,
-        actorRole: currentUser.role,
-        region: member.region,
-        createdAt: serverTimestamp(),
-      });
+      const oldSeq = extractMatriculeSequenceNumber(member.matricule);
+      const oldSeqKey = buildSequenceLockKey(oldSeq);
+      if (
+        allowRadiate &&
+        oldSeq !== null &&
+        oldSeqKey &&
+        oldSeqKey !== finalSeqKey &&
+        !otherUsedSeqs.has(oldSeq)
+      ) {
+        batch.delete(doc(db, 'sequence_locks', oldSeqKey));
+      }
 
-      await batch.commit();
-      setSelectedMember((prev) =>
-        prev && prev.id === member.id
-          ? { ...prev, matricule: nextMatricule, qrToken: nextQrToken }
-          : prev,
-      );
-      setFeedback({
-        type: 'ok',
-        text: `Numéro membre actualisé au format officiel : ${nextMatricule}.`,
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const outdatedMatriculeMembers = useMemo(() => {
-    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
-    return scopedMembers.filter(
-      (m) =>
-        Boolean(m.matricule) &&
-        m.status !== 'en_attente' &&
-        m.status !== 'rejete' &&
-        !matriculeMatchesTeachingYear(m.matricule, m.teachingStartDate, prefix),
-    );
-  }, [scopedMembers, settings?.matriculePrefix]);
-
-  const handleBulkSyncAllMatricules = async () => {
-    if (!currentUser || !allowStatusEdit || outdatedMatriculeMembers.length === 0) return;
-    setBusyId('bulk-matricules');
-    setFeedback(null);
-    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
-    const workingMatricules = members.map((m) => m.matricule).filter(Boolean);
-    let updatedCount = 0;
-
-    try {
-      const batch = writeBatch(db);
-      for (const member of outdatedMatriculeMembers) {
-        const nextMatricule = convertMatriculeWithTeachingYear(
-          member.matricule,
-          prefix,
-          member.teachingStartDate,
-          workingMatricules,
-          member.createdAt || member.validatedAt || new Date(),
-        );
-        workingMatricules.push(nextMatricule);
-        const nextQrToken = `QR-${nextMatricule}`;
-        const issuedIso =
-          extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
-          new Date().toISOString().slice(0, 10);
-        const expiresIso = computeCardExpiryDate(issuedIso, settings?.cardValidityYears || 3);
-
-        batch.update(doc(db, 'members', member.id), {
-          matricule: nextMatricule,
-          qrToken: nextQrToken,
-          updatedAt: serverTimestamp(),
-        });
-
+      if (isValidated) {
         batch.set(doc(db, 'card_verifications', nextQrToken), {
           qrToken: nextQrToken,
           matricule: nextMatricule,
@@ -317,6 +297,147 @@ export const MembersView: React.FC<MembersViewProps> = ({
           expiresAt: expiresIso,
           updatedAt: serverTimestamp(),
         });
+      }
+
+      const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
+      for (const req of linkedReqs) {
+        batch.update(doc(db, 'card_requests', req.id), {
+          matricule: nextMatricule,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const logId = `log-mat-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: 'ACTUALISATION_MATRICULE_ANCIENNETE',
+        targetType: 'membre',
+        targetId: member.id,
+        summary: `Actualisation du matricule ${member.matricule || 'non attribué'} -> ${nextMatricule} (ancienneté ${extractTeachingStartYear(member.teachingStartDate)}).`.slice(
+          0,
+          300,
+        ),
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: member.region,
+        createdAt: serverTimestamp(),
+      });
+
+      await withFirestoreRetry(() => batch.commit());
+      setSelectedMember((prev) =>
+        prev && prev.id === member.id
+          ? { ...prev, matricule: nextMatricule, qrToken: nextQrToken }
+          : prev,
+      );
+      setFeedback({
+        type: 'ok',
+        text: `Numéro membre actualisé au format officiel sans doublon : ${nextMatricule}.`,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const duplicateSequenceMembers = useMemo(
+    () => findDuplicateSequenceMembers(scopedMembers),
+    [scopedMembers],
+  );
+  const duplicateMemberIdSet = useMemo(
+    () => new Set(duplicateSequenceMembers.map((m) => m.id)),
+    [duplicateSequenceMembers],
+  );
+
+  const progressivePlan = useMemo(() => {
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+    return buildProgressiveMatriculePlan(scopedMembers, prefix, false);
+  }, [scopedMembers, settings?.matriculePrefix]);
+
+  const continuousReindexPlan = useMemo(() => {
+    const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+    return buildProgressiveMatriculePlan(scopedMembers, prefix, true);
+  }, [scopedMembers, settings?.matriculePrefix]);
+
+  const outdatedMatriculeMembers = progressivePlan.updates;
+  const hasContinuousReindexNeeded = allowRadiate && continuousReindexPlan.updates.length > 0;
+
+  const handleBulkSyncAllMatricules = async (forceContinuous = false) => {
+    const plan = forceContinuous ? continuousReindexPlan : progressivePlan;
+    if (!currentUser || !allowStatusEdit || plan.updates.length === 0) return;
+    setBusyId('bulk-matricules');
+    setFeedback(null);
+    let updatedCount = 0;
+
+    try {
+      const existingLockKeys = new Set<string>();
+      if (!allowRadiate) {
+        await Promise.all(
+          plan.updates.map(async (item) => {
+            const seqKey = buildSequenceLockKey(item.sequenceNumber);
+            if (!seqKey) return;
+            try {
+              const snap = await getDoc(doc(db, 'sequence_locks', seqKey));
+              if (snap.exists()) existingLockKeys.add(seqKey);
+            } catch {
+              // ignore
+            }
+          }),
+        );
+      }
+
+      let batch = writeBatch(db);
+      let opCount = 0;
+
+      for (const item of plan.updates) {
+        const { member, nextMatricule, nextQrToken, sequenceNumber } = item;
+        const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
+        const issuedIso =
+          extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
+          new Date().toISOString().slice(0, 10);
+        const expiresIso = computeCardExpiryDate(issuedIso, settings?.cardValidityYears || 3);
+
+        batch.update(doc(db, 'members', member.id), {
+          matricule: nextMatricule,
+          qrToken: isValidated ? nextQrToken : '',
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+
+        const seqKey = buildSequenceLockKey(sequenceNumber);
+        if (seqKey && (allowRadiate || !existingLockKeys.has(seqKey))) {
+          batch.set(doc(db, 'sequence_locks', seqKey), {
+            seqKey,
+            sequenceNumber,
+            memberId: member.id,
+            ownerUid: currentUser.uid,
+            createdAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+
+        if (isValidated) {
+          batch.set(doc(db, 'card_verifications', nextQrToken), {
+            qrToken: nextQrToken,
+            matricule: nextMatricule,
+            fullName: `${member.lastName} ${member.firstName}`,
+            region: member.region,
+            section: member.section,
+            establishment: member.establishment,
+            functionTitle: member.functionTitle,
+            photoUrl: member.photoUrl,
+            memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+            memberStatus: member.status,
+            cardStatus: member.cardStatus,
+            cardTemplate: 'modele_1',
+            ownerUid: member.createdBy,
+            issuedAt: issuedIso,
+            expiresAt: expiresIso,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
 
         const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
         for (const req of linkedReqs) {
@@ -324,17 +445,46 @@ export const MembersView: React.FC<MembersViewProps> = ({
             matricule: nextMatricule,
             updatedAt: serverTimestamp(),
           });
+          opCount += 1;
         }
         updatedCount += 1;
+
+        if (opCount >= 360) {
+          await withFirestoreRetry(() => batch.commit());
+          batch = writeBatch(db);
+          opCount = 0;
+        }
+      }
+
+      if (allowRadiate && forceContinuous) {
+        const orphanedKeys = new Set<string>();
+        for (const m of scopedMembers) {
+          const oldSeq = extractMatriculeSequenceNumber(m.matricule);
+          if (oldSeq !== null && oldSeq > plan.maxSequence) {
+            const oldKey = buildSequenceLockKey(oldSeq);
+            if (oldKey) orphanedKeys.add(oldKey);
+          }
+        }
+        for (const oldKey of orphanedKeys) {
+          batch.delete(doc(db, 'sequence_locks', oldKey));
+          opCount += 1;
+          if (opCount >= 380) {
+            await withFirestoreRetry(() => batch.commit());
+            batch = writeBatch(db);
+            opCount = 0;
+          }
+        }
       }
 
       const logId = `log-mat-bulk-${Date.now()}`;
       batch.set(doc(db, 'audit_logs', logId), {
         id: logId,
-        action: 'NORMALISATION_MATRICULES_OFFICIELS',
+        action: forceContinuous
+          ? 'REINDEXATION_ORDRE_PROGRESSIF'
+          : 'NORMALISATION_MATRICULES_OFFICIELS',
         targetType: 'membre',
         targetId: 'national',
-        summary: `Actualisation de ${updatedCount} matricule(s) au format officiel SYNAPE-CI-AAAA-00001.`.slice(
+        summary: `${forceContinuous ? 'Réindexation continue (00001→N)' : 'Actualisation progressive'} de ${updatedCount} matricule(s) au format officiel SYNAPE-CI-AA-00001.`.slice(
           0,
           300,
         ),
@@ -344,11 +494,28 @@ export const MembersView: React.FC<MembersViewProps> = ({
         region: currentUser.assignedRegion || 'National',
         createdAt: serverTimestamp(),
       });
+      opCount += 1;
 
-      await withFirestoreRetry(() => batch.commit());
+      if (opCount > 0) {
+        await withFirestoreRetry(() => batch.commit());
+      }
+
+      if (allowRadiate) {
+        const validatedCount = members.filter(
+          (m) => m.status !== 'en_attente' && m.status !== 'rejete',
+        ).length;
+        void setDoc(doc(db, 'public_stats', 'member_counter'), {
+          id: 'member_counter',
+          registeredCount: members.length,
+          issuedCount: validatedCount,
+          lastSequence: Math.max(plan.maxSequence, members.length),
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
+
       setFeedback({
         type: 'ok',
-        text: `${updatedCount} numéro(s) membre actualisé(s) au format officiel SYNAPE-CI-AAAA-00001.`,
+        text: `${updatedCount} numéro(s) membre actualisé(s) sans doublon au format officiel progressif SYNAPE-CI-AA-00001.`,
       });
     } catch (error) {
       setFeedback({ type: 'err', text: formatFriendlyFirestoreError(error) });
@@ -380,6 +547,16 @@ export const MembersView: React.FC<MembersViewProps> = ({
         );
       if (cniKey && !otherSharesCni) {
         batch.delete(doc(db, 'cni_locks', cniKey));
+      }
+
+      const seqKey = buildSequenceLockKey(target.matricule);
+      const otherSharesSeq =
+        Boolean(seqKey) &&
+        members.some(
+          (m) => m.id !== target.id && buildSequenceLockKey(m.matricule) === seqKey,
+        );
+      if (seqKey && !otherSharesSeq) {
+        batch.delete(doc(db, 'sequence_locks', seqKey));
       }
 
       const linkedRequests = cardRequests.filter((r) => r.memberId === target.id);
@@ -513,25 +690,76 @@ export const MembersView: React.FC<MembersViewProps> = ({
         )}
       </div>
 
-      {allowStatusEdit && outdatedMatriculeMembers.length > 0 && (
-        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {allowStatusEdit &&
+        (outdatedMatriculeMembers.length > 0 ||
+          duplicateSequenceMembers.length > 0 ||
+          hasContinuousReindexNeeded) && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            duplicateSequenceMembers.length > 0
+              ? 'border-red-200 bg-red-50 text-red-900'
+              : 'border-amber-200 bg-amber-50 text-amber-900'
+          }`}
+        >
           <span>
-            <strong>{outdatedMatriculeMembers.length}</strong> dossier(s) utilisent encore un ancien
-            format de matricule. Cliquez pour les convertir au format officiel{' '}
-            <span className="font-mono-tabular font-semibold">SYNAPE-CI-AAAA-00001</span> (en
-            conservant l&apos;ordre progressif).
+            {duplicateSequenceMembers.length > 0 ? (
+              <>
+                <strong>{duplicateSequenceMembers.length}</strong> dossier(s) partagent un doublon
+                de numéro d&apos;ordre progressif.{' '}
+                {outdatedMatriculeMembers.length > 0 && (
+                  <>
+                    L&apos;actualisation attribuera un rang progressif unique à chacun au format{' '}
+                    <span className="font-mono-tabular font-semibold">SYNAPE-CI-AA-00001</span>.
+                  </>
+                )}
+              </>
+            ) : outdatedMatriculeMembers.length > 0 ? (
+              <>
+                <strong>{outdatedMatriculeMembers.length}</strong> dossier(s) (inscrits ou en cours
+                d&apos;inscription) nécessitent une attribution ou normalisation au format progressif{' '}
+                <span className="font-mono-tabular font-semibold">SYNAPE-CI-AA-00001</span>.
+              </>
+            ) : (
+              <>
+                Certains numéros d&apos;ordre présentent des sauts de numérotation. Vous pouvez
+                réindexer continuellement l&apos;ensemble des membres de{' '}
+                <span className="font-mono-tabular font-semibold">00001</span> à{' '}
+                <span className="font-mono-tabular font-semibold">
+                  {String(scopedMembers.length).padStart(5, '0')}
+                </span>
+                .
+              </>
+            )}
           </span>
-          <button
-            type="button"
-            disabled={busyId === 'bulk-matricules'}
-            onClick={handleBulkSyncAllMatricules}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg shrink-0"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            {busyId === 'bulk-matricules'
-              ? 'Actualisation...'
-              : 'Mettre tous les N° au format officiel'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {outdatedMatriculeMembers.length > 0 && (
+              <button
+                type="button"
+                disabled={busyId === 'bulk-matricules'}
+                onClick={() => handleBulkSyncAllMatricules(false)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0E7C3A] hover:bg-[#095E2B] disabled:opacity-60 rounded-lg"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {busyId === 'bulk-matricules'
+                  ? 'Actualisation...'
+                  : duplicateSequenceMembers.length > 0
+                  ? 'Supprimer les doublons & normaliser'
+                  : 'Mettre tous les N° au format officiel'}
+              </button>
+            )}
+            {hasContinuousReindexNeeded && (
+              <button
+                type="button"
+                disabled={busyId === 'bulk-matricules'}
+                onClick={() => handleBulkSyncAllMatricules(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 disabled:opacity-60 rounded-lg"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Réindexer l&apos;ordre continu (00001 →{' '}
+                {String(scopedMembers.length).padStart(5, '0')})
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -659,7 +887,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       </div>
                     </td>
                     <td className="py-3 px-4 font-mono-tabular text-xs font-semibold text-slate-800 whitespace-nowrap">
-                      {m.matricule || 'Non attribué'}
+                      <div>{m.matricule || 'Non attribué'}</div>
+                      {duplicateMemberIdSet.has(m.id) && (
+                        <div className="text-[11px] font-sans font-semibold text-red-600 mt-0.5">
+                          Doublon d&apos;ordre
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       <div className="text-xs font-medium text-slate-800">{m.region}</div>
@@ -790,24 +1023,24 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       Actions administratives &amp; disciplinaires (traçabilité active)
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {selectedMember.status === 'actif' &&
-                        selectedMember.matricule &&
+                      {(!selectedMember.matricule ||
+                        duplicateMemberIdSet.has(selectedMember.id) ||
                         !matriculeMatchesTeachingYear(
                           selectedMember.matricule,
                           selectedMember.teachingStartDate,
                           resolveMatriculePrefix(settings?.matriculePrefix),
-                        ) && (
-                          <button
-                            type="button"
-                            disabled={busyId === selectedMember.id}
-                            onClick={() => handleSyncMatriculeWithTeachingYear(selectedMember)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" />
-                            Mettre le N° au format officiel (
-                            {extractTeachingStartYear(selectedMember.teachingStartDate)})
-                          </button>
-                        )}
+                        )) && (
+                        <button
+                          type="button"
+                          disabled={busyId === selectedMember.id}
+                          onClick={() => handleSyncMatriculeWithTeachingYear(selectedMember)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          Mettre le N° au format officiel (
+                          {extractTeachingStartYear(selectedMember.teachingStartDate)})
+                        </button>
+                      )}
                       {selectedMember.status !== 'actif' &&
                         (selectedMember.status !== 'radie' || allowRadiate) && (
                           <button

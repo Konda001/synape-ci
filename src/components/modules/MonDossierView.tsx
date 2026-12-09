@@ -680,7 +680,9 @@ export const MonDossierView: React.FC<MonDossierViewProps> = ({
                           {member.functionTitle} · {member.establishment}
                         </div>
                         <div className="text-xs font-mono-tabular text-[#0E7C3A] font-semibold mt-0.5">
-                          {member.matricule || 'Matricule attribué après validation'}
+                          {member.matricule
+                            ? `${member.matricule}${member.status === 'en_attente' ? ' (En attente de validation)' : ''}`
+                            : 'Matricule attribué après validation'}
                         </div>
                       </div>
                     </div>

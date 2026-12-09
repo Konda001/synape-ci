@@ -505,6 +505,39 @@
       },
       "required": ["cniKey", "ownerUid", "memberId", "createdAt"]
     },
+    "SequenceLockEntry": {
+      "title": "SequenceLockEntry",
+      "description": "Verrou atomique sans PII garantissant l'unicité nationale du numéro d'ordre progressif (00001, 00002, ...).",
+      "type": "object",
+      "properties": {
+        "seqKey": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 16,
+          "pattern": "^SEQ-[0-9]{5,6}$"
+        },
+        "sequenceNumber": {
+          "type": "number"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seqKey", "sequenceNumber", "memberId", "ownerUid", "createdAt"]
+    },
     "StructureUnit": {
       "title": "StructureUnit",
       "description": "Structure territoriale (Région, Section, Établissement) du SYNAPE-CI.",
@@ -1121,6 +1154,10 @@
     "/cni_locks/{cniKey}": {
       "schema": { "$ref": "#/entities/CniLockEntry" },
       "description": "Index anti-doublon sans PII garantissant l'unicité nationale du numéro CNI."
+    },
+    "/sequence_locks/{seqKey}": {
+      "schema": { "$ref": "#/entities/SequenceLockEntry" },
+      "description": "Verrou atomique sans PII garantissant l'unicité du numéro d'ordre progressif de chaque membre."
     },
     "/structures/{structureId}": {
       "schema": { "$ref": "#/entities/StructureUnit" },

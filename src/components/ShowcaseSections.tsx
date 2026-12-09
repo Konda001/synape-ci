@@ -23,11 +23,13 @@ import {
   Settings,
   Map,
 } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 import { db, withFirestoreRetry } from '../lib/firebase';
 import { resolveAssetUrl } from '../lib/assetUrl';
 import {
   buildCniLockKey,
+  DuplicateCniError,
+  enrollMemberWithUniqueSequence,
   resolveAuthorizedUidsForRegion,
   sanitizeOptionalSignatureUrlForFirestore,
   sanitizePhotoUrlForFirestore,
@@ -55,7 +57,7 @@ import {
   CardTemplateId,
   computeCardExpiryDate,
   computeNextSequentialMemberNumber,
-  extractTeachingStartYear,
+  extractTeachingStartYear2,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -988,6 +990,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [screenNotification, setScreenNotification] = useState<CardRequestToastState | null>(null);
   const [submittedDossierId, setSubmittedDossierId] = useState<string | null>(null);
+  const [submittedMatricule, setSubmittedMatricule] = useState<string | null>(null);
   const [liveCounter, setLiveCounter] = useState<PublicMemberCounter | null>(memberCounter);
 
   useEffect(() => {
@@ -1180,28 +1183,6 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     const cniKey = buildCniLockKey(cniNumber, finalNationality);
 
     try {
-      // Cross-account CNI uniqueness check when strictDuplicateCheck is active
-      let canCreateCniLock = Boolean(cniKey);
-      if (cniKey) {
-        try {
-          const existingLock = await getDoc(doc(db, 'cni_locks', cniKey));
-          if (existingLock.exists()) {
-            canCreateCniLock = false;
-            if (settings?.strictDuplicateCheck !== false) {
-              setPendingAutoSubmit(false);
-              setSubmitting(false);
-              setFeedback({
-                type: 'err',
-                text: `Ce numéro CNI (${cniNumber.trim().toUpperCase()}) est déjà associé à un dossier enregistré dans le registre national SYNAPE-CI.`,
-              });
-              return;
-            }
-          }
-        } catch {
-          canCreateCniLock = false;
-        }
-      }
-
       const authorizedUids = await resolveAuthorizedUidsForRegion(
         region,
         actor.uid,
@@ -1209,114 +1190,93 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         activeRegions,
       );
 
-      let prevReg = 0;
-      let prevIssued = 0;
-      let prevSeq = 0;
-      try {
-        const counterSnap = await getDoc(doc(db, 'public_stats', 'member_counter'));
-        if (counterSnap.exists()) {
-          const cData = counterSnap.data() as PublicMemberCounter;
-          prevReg = Number(cData.registeredCount) || 0;
-          prevIssued = Number(cData.issuedCount) || 0;
-          prevSeq = Number(cData.lastSequence) || 0;
-        }
-      } catch {
-        // default to 0 if unavailable
-      }
-
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'members', memberId), {
-        id: memberId,
-        matricule: '',
-        firstName: safeFirstName,
-        lastName: safeLastName,
-        gender,
-        dateOfBirth: dateOfBirth.slice(0, 20),
-        cniNumber: cniNumber.trim().toUpperCase().slice(0, 40),
-        nationality: finalNationality,
-        phone: phone.trim().slice(0, 30),
-        email: (email.trim() || actor.email || '').slice(0, 160),
-        photoUrl: safePhotoUrl,
-        memberSignatureUrl: safeSignatureUrl,
-        region: region.slice(0, 80),
-        department: department.slice(0, 80),
-        section: section.slice(0, 80),
-        establishment: establishment.trim().slice(0, 140),
-        functionTitle: functionTitle.trim().slice(0, 80),
-        teachingStartDate: teachingStartDate.slice(0, 20),
-        staffCategory,
-        status: 'en_attente',
-        cardStatus: 'non_emise',
-        cardTemplate,
-        cardRequested: requestCardWithSignup,
-        qrToken: '',
-        createdBy: actor.uid,
-        authorizedUids,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-
-      if (canCreateCniLock && cniKey) {
-        batch.set(doc(db, 'cni_locks', cniKey), {
+      const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+      const { assignedMatricule } = await withFirestoreRetry(() =>
+        enrollMemberWithUniqueSequence({
+          memberId,
+          cardReqId: requestCardWithSignup ? cardReqId : undefined,
+          logId,
+          actorUid: actor.uid,
           cniKey,
-          ownerUid: actor.uid,
-          memberId,
-          createdAt: serverTimestamp(),
-        });
-      }
+          cniNumber,
+          strictDuplicateCheck: settings?.strictDuplicateCheck !== false,
+          matriculePrefix: prefix,
+          teachingStartDate,
+          visibleMembers: members,
+          memberPayloadWithoutMatricule: {
+            id: memberId,
+            firstName: safeFirstName,
+            lastName: safeLastName,
+            gender,
+            dateOfBirth: dateOfBirth.slice(0, 20),
+            cniNumber: cniNumber.trim().toUpperCase().slice(0, 40),
+            nationality: finalNationality,
+            phone: phone.trim().slice(0, 30),
+            email: (email.trim() || actor.email || '').slice(0, 160),
+            photoUrl: safePhotoUrl,
+            memberSignatureUrl: safeSignatureUrl,
+            region: region.slice(0, 80),
+            department: department.slice(0, 80),
+            section: section.slice(0, 80),
+            establishment: establishment.trim().slice(0, 140),
+            functionTitle: functionTitle.trim().slice(0, 80),
+            teachingStartDate: teachingStartDate.slice(0, 20),
+            staffCategory,
+            status: 'en_attente',
+            cardStatus: 'non_emise',
+            cardTemplate,
+            cardRequested: requestCardWithSignup,
+            qrToken: '',
+            createdBy: actor.uid,
+            authorizedUids,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          cardRequestPayloadWithoutMatricule: requestCardWithSignup
+            ? {
+                id: cardReqId,
+                memberId,
+                fullName: safeFullName,
+                region: region.slice(0, 80),
+                section: section.slice(0, 80),
+                establishment: establishment.trim().slice(0, 140),
+                functionTitle: functionTitle.trim().slice(0, 80),
+                photoUrl: safePhotoUrl,
+                memberSignatureUrl: safeSignatureUrl,
+                cardTemplate,
+                requestType: 'premiere_carte',
+                status: 'en_attente',
+                notes: "Demande initiale jointe lors de l'inscription en ligne.",
+                rejectionReason: '',
+                requestedBy: actor.uid,
+                authorizedUids,
+                processedBy: '',
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              }
+            : undefined,
+          auditLogFactory: (assigned) => ({
+            id: logId,
+            action: requestCardWithSignup ? 'DEPOT_ADHESION_ET_CARTE' : 'DEPOT_ADHESION_PORTAIL',
+            targetType: 'membre',
+            targetId: memberId,
+            summary: `Demande d'adhésion${requestCardWithSignup ? ' + carte officielle' : ''} soumise par ${safeFullName} (${assigned} · ${region}).`.slice(
+              0,
+              300,
+            ),
+            actorUid: actor.uid,
+            actorName: safeActorName.length >= 2 ? safeActorName : 'Membre SYNAPE-CI',
+            actorRole: actor.role || 'membre',
+            region: region.slice(0, 80),
+            createdAt: serverTimestamp(),
+          }),
+        }),
+      );
 
-      if (requestCardWithSignup) {
-        batch.set(doc(db, 'card_requests', cardReqId), {
-          id: cardReqId,
-          memberId,
-          matricule: '',
-          fullName: safeFullName,
-          region: region.slice(0, 80),
-          section: section.slice(0, 80),
-          establishment: establishment.trim().slice(0, 140),
-          functionTitle: functionTitle.trim().slice(0, 80),
-          photoUrl: safePhotoUrl,
-          memberSignatureUrl: safeSignatureUrl,
-          cardTemplate,
-          requestType: 'premiere_carte',
-          status: 'en_attente',
-          notes: "Demande initiale jointe lors de l'inscription en ligne.",
-          rejectionReason: '',
-          requestedBy: actor.uid,
-          authorizedUids,
-          processedBy: '',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-
-      batch.set(doc(db, 'audit_logs', logId), {
-        id: logId,
-        action: requestCardWithSignup ? 'DEPOT_ADHESION_ET_CARTE' : 'DEPOT_ADHESION_PORTAIL',
-        targetType: 'membre',
-        targetId: memberId,
-        summary: `Demande d'adhésion${requestCardWithSignup ? ' + carte officielle' : ''} soumise par ${safeFullName} (${region}).`.slice(
-          0,
-          300,
-        ),
-        actorUid: actor.uid,
-        actorName: safeActorName.length >= 2 ? safeActorName : 'Membre SYNAPE-CI',
-        actorRole: actor.role || 'membre',
-        region: region.slice(0, 80),
-        createdAt: serverTimestamp(),
-      });
-
-      await withFirestoreRetry(() => batch.commit());
-      void setDoc(doc(db, 'public_stats', 'member_counter'), {
-        id: 'member_counter',
-        registeredCount: prevReg + 1,
-        issuedCount: prevIssued,
-        lastSequence: prevSeq,
-        updatedAt: serverTimestamp(),
-      }).catch(() => undefined);
       window.sessionStorage.removeItem(ADHESION_DRAFT_KEY);
       setPendingAutoSubmit(false);
       setSubmittedDossierId(memberId);
+      setSubmittedMatricule(assignedMatricule);
 
       const safeEmail = (email.trim() || actor.email || '').slice(0, 160);
       const delivery = requestCardWithSignup
@@ -1327,7 +1287,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             memberPhone: phone.trim().slice(0, 30),
             requestType: 'premiere_carte',
             requestTypeLabel: 'Première carte officielle',
-            matricule: '',
+            matricule: assignedMatricule,
             region: region.slice(0, 80),
             section: section.slice(0, 80),
             notes: "Demande initiale jointe lors de l'inscription en ligne.",
@@ -1336,8 +1296,8 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
         : null;
 
       const okMsg = requestCardWithSignup
-        ? `Dossier ${memberId} et demande de carte (Modèle 1 Institutionnel) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
-        : `Dossier ${memberId} enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`;
+        ? `Dossier ${memberId} (N° membre progressif : ${assignedMatricule}) et demande de carte (Modèle 1 Institutionnel) enregistrés avec succès. Vous pouvez modifier votre photo ou suivre la validation dans « Mon dossier ».`
+        : `Dossier ${memberId} (N° membre progressif : ${assignedMatricule}) enregistré avec succès en attente de validation. Aucune carte officielle n'est émise avant contrôle par votre délégation.`;
       setFeedback({ type: 'ok', text: okMsg });
       setScreenNotification({
         type: 'success',
@@ -1350,6 +1310,18 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
       });
     } catch (error) {
       setPendingAutoSubmit(false);
+      if (error instanceof DuplicateCniError) {
+        setFeedback({
+          type: 'err',
+          text: error.message,
+        });
+        setScreenNotification({
+          type: 'error',
+          title: 'Doublon CNI détecté',
+          message: error.message,
+        });
+        return;
+      }
       const friendly = formatFriendlyFirestoreError(error);
       setFeedback({
         type: 'err',
@@ -1375,6 +1347,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmittedDossierId(null);
+    setSubmittedMatricule(null);
     if (!currentUser) {
       setPendingAutoSubmit(true);
       await onSignIn();
@@ -1387,7 +1360,11 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     () =>
       computeNextSequentialMemberNumber(
         members.map((m) => m.matricule),
-        liveCounter?.lastSequence ?? 0,
+        Math.max(
+          liveCounter?.lastSequence ?? 0,
+          liveCounter?.registeredCount ?? 0,
+          members.length,
+        ),
       ),
     [members, liveCounter],
   );
@@ -1396,15 +1373,17 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
   const liveCardPreview = useMemo(() => {
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const currentYear = new Date().getFullYear();
-    const teachingYear = teachingStartDate.trim()
-      ? extractTeachingStartYear(teachingStartDate, currentYear)
-      : 'AAAA';
+    const teachingYear2 = teachingStartDate.trim()
+      ? extractTeachingStartYear2(teachingStartDate, currentYear)
+      : 'AA';
     const previewLastName = (lastName || 'KOUASSI').toUpperCase();
     const previewFirstName = firstName || 'Jean-Paul';
     return {
-      matricule: submittedDossierId
-        ? 'EN ATTENTE DE VALIDATION'
-        : `${prefix}-${teachingYear}-${nextSeq5}`,
+      matricule: submittedMatricule
+        ? submittedMatricule
+        : submittedDossierId
+          ? 'EN ATTENTE DE VALIDATION'
+          : `${prefix}-${teachingYear2}-${nextSeq5}`,
       fullName: `${previewLastName} ${previewFirstName}`,
       lastName: previewLastName,
       firstName: previewFirstName,
@@ -1431,6 +1410,7 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
     };
   }, [
     submittedDossierId,
+    submittedMatricule,
     nextSeq5,
     lastName,
     firstName,
@@ -1891,10 +1871,10 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
             <p className="text-xs text-slate-500">
               Votre numéro matricule figurant au verso suit la structure{' '}
               <span className="font-mono-tabular font-semibold text-slate-700">
-                {resolveMatriculePrefix(settings?.matriculePrefix)}-AAAA-XXXXX
+                {resolveMatriculePrefix(settings?.matriculePrefix)}-AA-XXXXX
               </span>{' '}
-              (indicatif, année de début d&apos;enseignement et numéro d&apos;ordre
-              d&apos;enregistrement progressif{' '}
+              (indicatif, 2 derniers chiffres de l&apos;année de début d&apos;enseignement et numéro
+              d&apos;ordre d&apos;enregistrement progressif{' '}
               <strong className="font-mono-tabular text-[#0E7C3A]">#{nextSeq5}</strong> actualisé
               automatiquement toutes les 10 secondes).
             </p>

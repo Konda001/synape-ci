@@ -11,6 +11,7 @@ import {
   sanitizeRegionsForFirestore,
 } from '../data/ivoryCoastRegions';
 import { DEFAULT_SITE_SHOWCASE_CONFIG } from '../data/unionContent';
+import { buildSequenceLockKey, extractMatriculeSequenceNumber } from '../types/synapeci';
 
 export async function seedNationalRegistry(uid: string, actorName: string): Promise<void> {
   const safeActorName = actorName && actorName.trim().length >= 2 ? actorName.trim() : 'Administrateur National';
@@ -156,7 +157,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
   const members = [
     {
       id: 'mem-syn-000101',
-      matricule: 'SYNAPE-CI-2014-00001',
+      matricule: 'SYNAPE-CI-14-00001',
       firstName: 'Konan Emmanuel',
       lastName: 'KOUASSI',
       gender: 'M',
@@ -174,11 +175,11 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       staffCategory: 'Enseignant du secondaire',
       status: 'actif',
       cardStatus: 'distribuee',
-      qrToken: 'QR-SYNAPE-CI-2014-00001',
+      qrToken: 'QR-SYNAPE-CI-14-00001',
     },
     {
       id: 'mem-syn-000102',
-      matricule: 'SYNAPE-CI-2011-00002',
+      matricule: 'SYNAPE-CI-11-00002',
       firstName: 'Aminata épse Diabaté',
       lastName: 'TRAORÉ',
       gender: 'F',
@@ -196,11 +197,11 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       staffCategory: 'Directeur / Fondateur',
       status: 'actif',
       cardStatus: 'produite',
-      qrToken: 'QR-SYNAPE-CI-2011-00002',
+      qrToken: 'QR-SYNAPE-CI-11-00002',
     },
     {
       id: 'mem-syn-000103',
-      matricule: 'SYNAPE-CI-2018-00003',
+      matricule: 'SYNAPE-CI-18-00003',
       firstName: 'Akpa Jean-Marc',
       lastName: 'GNAGNE',
       gender: 'M',
@@ -218,11 +219,11 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       staffCategory: 'Enseignant du secondaire',
       status: 'suspendu',
       cardStatus: 'revoquee',
-      qrToken: 'QR-SYNAPE-CI-2018-00003',
+      qrToken: 'QR-SYNAPE-CI-18-00003',
     },
     {
       id: 'mem-syn-000104',
-      matricule: 'SYNAPE-CI-2016-00004',
+      matricule: 'SYNAPE-CI-16-00004',
       firstName: 'Ahou Clarisse',
       lastName: 'N\'DRI',
       gender: 'F',
@@ -240,11 +241,11 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       staffCategory: 'Instituteur / Primaire',
       status: 'actif',
       cardStatus: 'a_produire',
-      qrToken: 'QR-SYNAPE-CI-2016-00004',
+      qrToken: 'QR-SYNAPE-CI-16-00004',
     },
     {
       id: 'mem-syn-000105',
-      matricule: 'SYNAPE-CI-2013-00005',
+      matricule: 'SYNAPE-CI-13-00005',
       firstName: 'Souleymane',
       lastName: 'BAKAYOKO',
       gender: 'M',
@@ -262,11 +263,11 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       staffCategory: 'Personnel administratif',
       status: 'actif',
       cardStatus: 'distribuee',
-      qrToken: 'QR-SYNAPE-CI-2013-00005',
+      qrToken: 'QR-SYNAPE-CI-13-00005',
     },
     {
       id: 'mem-syn-000106',
-      matricule: 'SYNAPE-CI-2019-00006',
+      matricule: 'SYNAPE-CI-19-00006',
       firstName: 'Bénédicte',
       lastName: 'GBAGUIDI',
       gender: 'F',
@@ -284,11 +285,11 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       staffCategory: 'Educateur / Préscolaire',
       status: 'actif',
       cardStatus: 'produite',
-      qrToken: 'QR-SYNAPE-CI-2019-00006',
+      qrToken: 'QR-SYNAPE-CI-19-00006',
     },
     {
       id: 'mem-syn-pending-01',
-      matricule: '',
+      matricule: 'SYNAPE-CI-20-00007',
       firstName: 'Gérard Kouadio',
       lastName: 'ASSI',
       gender: 'M',
@@ -310,7 +311,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
     },
     {
       id: 'mem-syn-pending-02',
-      matricule: '',
+      matricule: 'SYNAPE-CI-15-00008',
       firstName: 'Mariam',
       lastName: 'OUATTARA',
       gender: 'F',
@@ -354,6 +355,18 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
       });
     }
 
+    const seqNum = extractMatriculeSequenceNumber(m.matricule);
+    const seqKey = buildSequenceLockKey(seqNum);
+    if (seqKey && seqNum) {
+      batch.set(doc(db, 'sequence_locks', seqKey), {
+        seqKey,
+        sequenceNumber: seqNum,
+        memberId: m.id,
+        ownerUid: uid,
+        createdAt: serverTimestamp(),
+      });
+    }
+
     if (m.qrToken && m.matricule) {
       batch.set(doc(db, 'card_verifications', m.qrToken), {
         qrToken: m.qrToken,
@@ -380,7 +393,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
     id: 'member_counter',
     registeredCount: members.length,
     issuedCount: 6,
-    lastSequence: 6,
+    lastSequence: members.length,
     updatedAt: serverTimestamp(),
   });
   batch.set(doc(db, 'officer_routing', 'national'), {
@@ -400,7 +413,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
   batch.set(doc(db, 'card_requests', 'req-card-init-01'), {
     id: 'req-card-init-01',
     memberId: 'mem-syn-000104',
-    matricule: 'SYNAPE-CI-2016-00004',
+    matricule: 'SYNAPE-CI-16-00004',
     fullName: "N'DRI Ahou Clarisse",
     region: 'District Autonome de Yamoussoukro',
     section: 'Section Yamoussoukro-Centre',
@@ -424,7 +437,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
     {
       id: 'cot-2026-001',
       memberId: 'mem-syn-000101',
-      memberMatricule: 'SYNAPE-CI-2014-00001',
+      memberMatricule: 'SYNAPE-CI-14-00001',
       memberName: 'KOUASSI Konan Emmanuel',
       region: "District Autonome d'Abidjan",
       section: 'Section Abidjan-Cocody',
@@ -437,7 +450,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
     {
       id: 'cot-2026-002',
       memberId: 'mem-syn-000102',
-      memberMatricule: 'SYNAPE-CI-2011-00002',
+      memberMatricule: 'SYNAPE-CI-11-00002',
       memberName: 'TRAORÉ Aminata épse Diabaté',
       region: 'Gbêkê',
       section: 'Section Bouaké-Nord',
@@ -450,7 +463,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
     {
       id: 'cot-2026-003',
       memberId: 'mem-syn-000104',
-      memberMatricule: 'SYNAPE-CI-2016-00004',
+      memberMatricule: 'SYNAPE-CI-16-00004',
       memberName: "N'DRI Ahou Clarisse",
       region: 'District Autonome de Yamoussoukro',
       section: 'Section Yamoussoukro-Centre',
@@ -463,7 +476,7 @@ export async function seedNationalRegistry(uid: string, actorName: string): Prom
     {
       id: 'cot-2026-004',
       memberId: 'mem-syn-000105',
-      memberMatricule: 'SYNAPE-CI-2013-00005',
+      memberMatricule: 'SYNAPE-CI-13-00005',
       memberName: 'BAKAYOKO Souleymane',
       region: 'Poro',
       section: 'Section Korhogo-Savanes',

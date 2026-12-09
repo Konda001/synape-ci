@@ -49,6 +49,7 @@ import {
 } from './data/ivoryCoastRegions';
 import { SYNAPECI_INSTITUTIONAL_CONTACT } from './data/unionContent';
 import {
+  ensureSequenceLocksForMembers,
   sanitizeOptionalSignatureUrlForFirestore,
   syncOfficerRoutingDocs,
 } from './lib/memberFirebaseHelpers';
@@ -66,13 +67,13 @@ import {
 } from './lib/rbac';
 import {
   AuditLog,
+  buildProgressiveMatriculePlan,
+  buildSequenceLockKey,
   CardRequest,
   computeCardExpiryDate,
-  convertMatriculeWithTeachingYear,
   CotisationRecord,
   extractIsoDateFromFirestore,
   extractMatriculeSequenceNumber,
-  matriculeMatchesTeachingYear,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -599,7 +600,9 @@ function UnifiedPortalApp() {
     let issuedCount = 0;
     for (const m of members) {
       if (m.matricule) {
-        issuedCount += 1;
+        if (m.status !== 'en_attente' && m.status !== 'rejete') {
+          issuedCount += 1;
+        }
         const seq = extractMatriculeSequenceNumber(m.matricule);
         if (seq !== null && seq > maxSeq && seq < 99999) {
           maxSeq = seq;
@@ -608,7 +611,7 @@ function UnifiedPortalApp() {
     }
     const nextReg = Math.max(members.length, memberCounter?.registeredCount ?? 0);
     const nextIssued = Math.max(issuedCount, memberCounter?.issuedCount ?? 0);
-    const nextSeq = Math.max(maxSeq, memberCounter?.lastSequence ?? 0);
+    const nextSeq = Math.max(maxSeq, members.length, memberCounter?.lastSequence ?? 0);
 
     if (
       !memberCounter ||
@@ -635,46 +638,42 @@ function UnifiedPortalApp() {
   ]);
 
   const autoNormalizedMatriculesRef = useRef(false);
+  const syncedSeqLocksRef = useRef(false);
 
-  // Automatically normalize existing legacy matricules (e.g. SYNAPE-CI-14-00001 -> SYNAPE-CI-2014-00001) when SG is active
+  // Automatically assign/normalize progressive SYNAPE-CI-AA-00001 matricules and /sequence_locks across ALL registered and pending members when SG is active
   useEffect(() => {
     if (
       !authReady ||
       !firebaseUser ||
       !isSg ||
       !settings ||
-      members.length === 0 ||
-      autoNormalizedMatriculesRef.current
+      members.length === 0
     ) {
       return;
     }
 
     const prefix = resolveMatriculePrefix(settings.matriculePrefix);
-    const outdated = members.filter(
-      (m) =>
-        Boolean(m.matricule) &&
-        m.status !== 'en_attente' &&
-        m.status !== 'rejete' &&
-        !matriculeMatchesTeachingYear(m.matricule, m.teachingStartDate, prefix),
-    );
-    if (outdated.length === 0) return;
+    const plan = buildProgressiveMatriculePlan(members, prefix, false);
+
+    if (plan.updates.length === 0) {
+      if (!syncedSeqLocksRef.current) {
+        syncedSeqLocksRef.current = true;
+        void ensureSequenceLocksForMembers(members, firebaseUser.uid).catch(() => {
+          syncedSeqLocksRef.current = false;
+        });
+      }
+      return;
+    }
+
+    if (autoNormalizedMatriculesRef.current) return;
 
     autoNormalizedMatriculesRef.current = true;
-    const workingMatricules = members.map((m) => m.matricule).filter(Boolean);
     const batch = writeBatch(db);
     let opCount = 0;
 
-    for (const member of outdated) {
-      if (opCount >= 400) break;
-      const nextMatricule = convertMatriculeWithTeachingYear(
-        member.matricule,
-        prefix,
-        member.teachingStartDate,
-        workingMatricules,
-        member.createdAt || member.validatedAt || new Date(),
-      );
-      workingMatricules.push(nextMatricule);
-      const nextQrToken = `QR-${nextMatricule}`;
+    for (const { member, nextMatricule, nextQrToken, sequenceNumber } of plan.updates) {
+      if (opCount >= 380) break;
+      const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
       const issuedIso =
         extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
         new Date().toISOString().slice(0, 10);
@@ -682,30 +681,44 @@ function UnifiedPortalApp() {
 
       batch.update(doc(db, 'members', member.id), {
         matricule: nextMatricule,
-        qrToken: nextQrToken,
+        qrToken: isValidated ? nextQrToken : '',
         updatedAt: serverTimestamp(),
       });
       opCount += 1;
 
-      batch.set(doc(db, 'card_verifications', nextQrToken), {
-        qrToken: nextQrToken,
-        matricule: nextMatricule,
-        fullName: `${member.lastName} ${member.firstName}`,
-        region: member.region,
-        section: member.section,
-        establishment: member.establishment,
-        functionTitle: member.functionTitle,
-        photoUrl: member.photoUrl,
-        memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
-        memberStatus: member.status,
-        cardStatus: member.cardStatus,
-        cardTemplate: 'modele_1',
-        ownerUid: member.createdBy,
-        issuedAt: issuedIso,
-        expiresAt: expiresIso,
-        updatedAt: serverTimestamp(),
-      });
-      opCount += 1;
+      const seqKey = buildSequenceLockKey(sequenceNumber);
+      if (seqKey && opCount < 450) {
+        batch.set(doc(db, 'sequence_locks', seqKey), {
+          seqKey,
+          sequenceNumber,
+          memberId: member.id,
+          ownerUid: firebaseUser.uid,
+          createdAt: serverTimestamp(),
+        });
+        opCount += 1;
+      }
+
+      if (isValidated) {
+        batch.set(doc(db, 'card_verifications', nextQrToken), {
+          qrToken: nextQrToken,
+          matricule: nextMatricule,
+          fullName: `${member.lastName} ${member.firstName}`,
+          region: member.region,
+          section: member.section,
+          establishment: member.establishment,
+          functionTitle: member.functionTitle,
+          photoUrl: member.photoUrl,
+          memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+          memberStatus: member.status,
+          cardStatus: member.cardStatus,
+          cardTemplate: 'modele_1',
+          ownerUid: member.createdBy,
+          issuedAt: issuedIso,
+          expiresAt: expiresIso,
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+      }
 
       const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
       for (const req of linkedReqs) {
@@ -718,10 +731,28 @@ function UnifiedPortalApp() {
       }
     }
 
-    batch.commit().catch(() => {
-      autoNormalizedMatriculesRef.current = false;
-    });
-  }, [authReady, firebaseUser?.uid, isSg, settings, members, cardRequests]);
+    batch
+      .commit()
+      .then(() => {
+        const validatedCount = members.filter(
+          (m) => m.status !== 'en_attente' && m.status !== 'rejete',
+        ).length;
+        return setDoc(doc(db, 'public_stats', 'member_counter'), {
+          id: 'member_counter',
+          registeredCount: Math.max(members.length, memberCounter?.registeredCount ?? 0),
+          issuedCount: Math.max(validatedCount, memberCounter?.issuedCount ?? 0),
+          lastSequence: Math.max(
+            plan.maxSequence,
+            members.length,
+            memberCounter?.lastSequence ?? 0,
+          ),
+          updatedAt: serverTimestamp(),
+        });
+      })
+      .catch(() => {
+        autoNormalizedMatriculesRef.current = false;
+      });
+  }, [authReady, firebaseUser?.uid, isSg, settings, members, cardRequests, memberCounter]);
 
   if (!authReady) {
     return (

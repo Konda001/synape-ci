@@ -278,6 +278,19 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidSequenceLock(data) {
+      return data.keys().hasAll(['seqKey', 'sequenceNumber', 'memberId', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['seqKey', 'sequenceNumber', 'memberId', 'ownerUid', 'createdAt']) &&
+        isValidId(data.seqKey) &&
+        data.seqKey.matches('^SEQ-[0-9]{5,6}$') &&
+        data.sequenceNumber is number &&
+        data.sequenceNumber >= 1 &&
+        data.sequenceNumber <= 999999 &&
+        isValidId(data.memberId) &&
+        isValidId(data.ownerUid) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidStructureUnit(data) {
       return data.keys().hasAll([
         'id', 'type', 'name', 'code', 'region', 'department',
@@ -625,8 +638,9 @@ service cloud.firestore {
           (
             incoming().status == 'en_attente' &&
             incoming().cardStatus == 'non_emise' &&
-            incoming().matricule == '' &&
-            incoming().qrToken == ''
+            incoming().matricule.matches('^[A-Z0-9_-]+-[0-9]{2}-[0-9]{5}$') &&
+            incoming().qrToken == '' &&
+            existsAfter(/databases/$(database)/documents/sequence_locks/$(('SEQ-' + incoming().matricule.split('-')[incoming().matricule.split('-').size() - 1])))
           )
         );
 
@@ -889,6 +903,35 @@ service cloud.firestore {
       allow delete: if isValidId(cniKey) && isSecretaryGeneral();
     }
 
+    // /sequence_locks/{seqKey} — Non-PII Atomic Progressive Sequence Uniqueness Index
+    match /sequence_locks/{seqKey} {
+      allow get: if isValidId(seqKey) && isVerifiedEmail();
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerifiedEmail() &&
+        isValidId(seqKey) &&
+        isValidSequenceLock(incoming()) &&
+        incoming().seqKey == seqKey &&
+        incoming().createdAt == request.time &&
+        (
+          isSecretaryGeneral() ||
+          (
+            incoming().ownerUid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/members/$(incoming().memberId)) &&
+            getAfter(/databases/$(database)/documents/members/$(incoming().memberId)).data.matricule.matches('^.+-[0-9]{2}-' + seqKey.split('-')[1] + '$')
+          )
+        );
+
+      allow update: if isVerifiedEmail() &&
+        isValidId(seqKey) &&
+        isValidSequenceLock(incoming()) &&
+        incoming().seqKey == existing().seqKey &&
+        incoming().createdAt == existing().createdAt &&
+        isSecretaryGeneral();
+
+      allow delete: if isValidId(seqKey) && isSecretaryGeneral();
+    }
+
     // /structures/{structureId} — Territorial Units (Scoped to union officers)
     match /structures/{structureId} {
       allow get: if isValidId(structureId) && isVerifiedEmail() && (
@@ -1121,7 +1164,7 @@ service cloud.firestore {
             incoming().issuedCount >= existing().issuedCount &&
             incoming().issuedCount <= existing().issuedCount + 1 &&
             incoming().lastSequence >= existing().lastSequence &&
-            incoming().lastSequence <= existing().lastSequence + 1
+            (incoming().lastSequence <= existing().lastSequence + 100 || incoming().lastSequence <= existing().registeredCount + 100)
           )
         );
 

@@ -608,9 +608,34 @@ export function computeNextSequentialMemberNumber(
 
 /**
  * Builds an official SYNAPE-CI matricule with 3 structured blocks:
- *   <PREFIX>-<TEACHING_YYYY>-<SEQ5>
- *   e.g. SYNAPE-CI-2014-00001
+ *   <PREFIX>-<TEACHING_YY>-<SEQ5>
+ *   e.g. SYNAPE-CI-14-00001
  */
+export function buildSequenceLockKey(seqOrMatricule?: number | string | null): string {
+  let seq: number | null = null;
+  if (typeof seqOrMatricule === 'number') {
+    seq = Number.isFinite(seqOrMatricule) && seqOrMatricule > 0 ? Math.floor(seqOrMatricule) : null;
+  } else {
+    seq = extractMatriculeSequenceNumber(seqOrMatricule);
+  }
+  if (!seq || seq <= 0 || seq > 999999) return '';
+  return `SEQ-${String(seq).padStart(5, '0')}`;
+}
+
+export function findDuplicateSequenceMembers(allMembers: MemberDossier[]): MemberDossier[] {
+  const counts = new Map<number, number>();
+  for (const m of allMembers) {
+    const seq = extractMatriculeSequenceNumber(m.matricule);
+    if (seq !== null) {
+      counts.set(seq, (counts.get(seq) ?? 0) + 1);
+    }
+  }
+  return allMembers.filter((m) => {
+    const seq = extractMatriculeSequenceNumber(m.matricule);
+    return seq !== null && (counts.get(seq) ?? 0) > 1;
+  });
+}
+
 export function buildMemberMatricule(
   prefix: string,
   teachingStartDate?: string | null,
@@ -620,23 +645,28 @@ export function buildMemberMatricule(
 ): string {
   const cleanPrefix = resolveMatriculePrefix(prefix);
   const regJsDate = toJsDate(registrationDate) || new Date();
-  const teachingYear = extractTeachingStartYear(teachingStartDate, regJsDate.getFullYear());
+  const teachingYear2 = extractTeachingStartYear2(teachingStartDate, regJsDate.getFullYear());
   const existingSet = new Set<string>();
+  const usedSeqSet = new Set<number>();
   for (const m of existingMatricules) {
-    if (m) existingSet.add(m.trim().toUpperCase());
+    if (m) {
+      existingSet.add(m.trim().toUpperCase());
+      const parsed = extractMatriculeSequenceNumber(m);
+      if (parsed !== null) usedSeqSet.add(parsed);
+    }
   }
 
   let seq = computeNextSequentialMemberNumber(existingMatricules, minCounter);
-  for (let attempt = 0; attempt < 1000; attempt++) {
+  for (let attempt = 0; attempt < 5000; attempt++) {
     const seq5 = String(seq).padStart(5, '0');
-    const candidate = `${cleanPrefix}-${teachingYear}-${seq5}`;
-    if (!existingSet.has(candidate)) {
+    const candidate = `${cleanPrefix}-${teachingYear2}-${seq5}`;
+    if (!usedSeqSet.has(seq) && !existingSet.has(candidate)) {
       return candidate;
     }
     seq += 1;
   }
   const fallbackSeq5 = String((Date.now() % 99999) + 1).padStart(5, '0');
-  return `${cleanPrefix}-${teachingYear}-${fallbackSeq5}`;
+  return `${cleanPrefix}-${teachingYear2}-${fallbackSeq5}`;
 }
 
 export function matriculeMatchesTeachingYear(
@@ -651,10 +681,10 @@ export function matriculeMatchesTeachingYear(
   const trimmedDate = (teachingStartDate || '').trim();
   const match = /\b(19\d{2}|20\d{2})\b/.exec(trimmedDate);
   if (match) {
-    const teachingYear = match[1];
-    return new RegExp(`^${escapedPrefix}-${teachingYear}-\\d{5}$`).test(cleanMat);
+    const teachingYear2 = match[1].slice(-2);
+    return new RegExp(`^${escapedPrefix}-${teachingYear2}-\\d{5}$`).test(cleanMat);
   }
-  return new RegExp(`^${escapedPrefix}-\\d{4}-\\d{5}$`).test(cleanMat);
+  return new RegExp(`^${escapedPrefix}-\\d{2}-\\d{5}$`).test(cleanMat);
 }
 
 export function convertMatriculeWithTeachingYear(
@@ -668,18 +698,22 @@ export function convertMatriculeWithTeachingYear(
   const cleanOld = (oldMatricule || '').trim().toUpperCase();
   const cleanPrefix = resolveMatriculePrefix(prefix);
   const regJsDate = toJsDate(registrationDate) || new Date();
-  const teachingYear = extractTeachingStartYear(teachingStartDate, regJsDate.getFullYear());
+  const teachingYear2 = extractTeachingStartYear2(teachingStartDate, regJsDate.getFullYear());
 
-  const existingSet = new Set(
-    Array.from(existingMatricules)
-      .map((m) => m.trim().toUpperCase())
-      .filter((m) => m && m !== cleanOld),
-  );
+  const existingList = Array.from(existingMatricules)
+    .map((m) => m.trim().toUpperCase())
+    .filter(Boolean);
+  const existingSet = new Set(existingList);
+  const usedSeqSet = new Set<number>();
+  for (const m of existingList) {
+    const parsed = extractMatriculeSequenceNumber(m);
+    if (parsed !== null) usedSeqSet.add(parsed);
+  }
 
   const existingSeq = extractMatriculeSequenceNumber(cleanOld);
-  if (existingSeq !== null) {
+  if (existingSeq !== null && !usedSeqSet.has(existingSeq)) {
     const seq5 = String(existingSeq).padStart(5, '0');
-    const candidate = `${cleanPrefix}-${teachingYear}-${seq5}`;
+    const candidate = `${cleanPrefix}-${teachingYear2}-${seq5}`;
     if (!existingSet.has(candidate)) {
       return candidate;
     }
@@ -688,10 +722,139 @@ export function convertMatriculeWithTeachingYear(
   return buildMemberMatricule(
     cleanPrefix,
     teachingStartDate,
-    existingMatricules,
+    existingList,
     registrationDate,
     minCounter,
   );
+}
+
+export function getMemberCreationTimestampMs(member: Pick<MemberDossier, 'createdAt' | 'validatedAt'>): number {
+  const created = toJsDate(member.createdAt);
+  if (created) return created.getTime();
+  const validated = toJsDate(member.validatedAt);
+  if (validated) return validated.getTime();
+  return 0;
+}
+
+/**
+ * Sorts members chronologically by registration order (preserving existing sequence order on ties)
+ * and ensures every member (already registered or pending) receives a progressive SYNAPE-CI-AA-XXXXX number.
+ */
+export function sortMembersByRegistrationOrder(members: MemberDossier[]): MemberDossier[] {
+  return [...members].sort((a, b) => {
+    const ta = getMemberCreationTimestampMs(a);
+    const tb = getMemberCreationTimestampMs(b);
+    if (ta !== tb) return ta - tb;
+    const sa = extractMatriculeSequenceNumber(a.matricule) ?? Number.MAX_SAFE_INTEGER;
+    const sb = extractMatriculeSequenceNumber(b.matricule) ?? Number.MAX_SAFE_INTEGER;
+    if (sa !== sb) return sa - sb;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export interface ProgressiveMatriculeAssignment {
+  member: MemberDossier;
+  nextMatricule: string;
+  nextQrToken: string;
+  sequenceNumber: number;
+}
+
+/**
+ * Computes progressive SYNAPE-CI-AA-XXXXX updates for all members needing one:
+ * - When `forceContinuousReindex` is false: preserves valid unique existing progressive sequences
+ *   while normalizing legacy formats (e.g. AAAA -> AA) and assigning missing numbers to unnumbered
+ *   (including en_attente / rejete) dossiers in chronological order.
+ * - When `forceContinuousReindex` is true: reindexes all members strictly 00001..N in chronological order.
+ */
+export function buildProgressiveMatriculePlan(
+  allMembers: MemberDossier[],
+  prefix: string,
+  forceContinuousReindex = false,
+): { updates: ProgressiveMatriculeAssignment[]; maxSequence: number } {
+  const cleanPrefix = resolveMatriculePrefix(prefix);
+  const ordered = sortMembersByRegistrationOrder(allMembers);
+  const updates: ProgressiveMatriculeAssignment[] = [];
+
+  if (forceContinuousReindex) {
+    let seq = 0;
+    for (const member of ordered) {
+      seq += 1;
+      const regJsDate = toJsDate(member.createdAt || member.validatedAt) || new Date();
+      const teachingYear2 = extractTeachingStartYear2(
+        member.teachingStartDate,
+        regJsDate.getFullYear(),
+      );
+      const nextMatricule = `${cleanPrefix}-${teachingYear2}-${String(seq).padStart(5, '0')}`;
+      const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
+      const nextQrToken = isValidated ? `QR-${nextMatricule}` : '';
+
+      if (member.matricule !== nextMatricule || (isValidated && member.qrToken !== nextQrToken)) {
+        updates.push({
+          member,
+          nextMatricule,
+          nextQrToken,
+          sequenceNumber: seq,
+        });
+      }
+    }
+    return { updates, maxSequence: seq };
+  }
+
+  const usedSeqs = new Set<number>();
+  let maxValidSeq = 0;
+  const reservedPerMember = new Map<string, number>();
+
+  for (const member of ordered) {
+    const parsedSeq = extractMatriculeSequenceNumber(member.matricule);
+    if (
+      parsedSeq !== null &&
+      parsedSeq > 0 &&
+      parsedSeq < 99999 &&
+      !usedSeqs.has(parsedSeq)
+    ) {
+      usedSeqs.add(parsedSeq);
+      reservedPerMember.set(member.id, parsedSeq);
+      if (parsedSeq > maxValidSeq) maxValidSeq = parsedSeq;
+    }
+  }
+
+  let nextAvailableSeq = maxValidSeq;
+  for (const member of ordered) {
+    const regJsDate = toJsDate(member.createdAt || member.validatedAt) || new Date();
+    const teachingYear2 = extractTeachingStartYear2(
+      member.teachingStartDate,
+      regJsDate.getFullYear(),
+    );
+    let seq = reservedPerMember.get(member.id);
+    if (!seq) {
+      nextAvailableSeq += 1;
+      while (usedSeqs.has(nextAvailableSeq)) {
+        nextAvailableSeq += 1;
+      }
+      seq = nextAvailableSeq;
+      usedSeqs.add(seq);
+    }
+    if (seq > maxValidSeq) maxValidSeq = seq;
+
+    const nextMatricule = `${cleanPrefix}-${teachingYear2}-${String(seq).padStart(5, '0')}`;
+    const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
+    const nextQrToken = isValidated ? `QR-${nextMatricule}` : '';
+
+    if (
+      member.matricule !== nextMatricule ||
+      (isValidated && member.qrToken !== nextQrToken) ||
+      (!isValidated && member.qrToken !== '')
+    ) {
+      updates.push({
+        member,
+        nextMatricule,
+        nextQrToken,
+        sequenceNumber: seq,
+      });
+    }
+  }
+
+  return { updates, maxSequence: maxValidSeq };
 }
 
 export interface PlatformSettings {
