@@ -1095,6 +1095,10 @@
         "lastSequence": {
           "type": "number"
         },
+        "freedSequences": {
+          "type": "array",
+          "description": "Numéros d'ordre progressifs libérés après suppression définitive, réattribués en priorité aux nouveaux membres ou cartes non imprimées."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

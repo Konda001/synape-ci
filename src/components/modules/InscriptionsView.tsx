@@ -28,7 +28,7 @@ import {
   CardRequest,
   CardTemplateId,
   computeCardExpiryDate,
-  computeNextSequentialMemberNumber,
+  computeNextAvailableSequencePreview,
   computeTeachingSeniorityLabel,
   extractIsoDateFromFirestore,
   extractMatriculeSequenceNumber,
@@ -132,13 +132,9 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
 
   const nextSeqNumber = useMemo(
     () =>
-      computeNextSequentialMemberNumber(
+      computeNextAvailableSequencePreview(
         members.map((m) => m.matricule),
-        Math.max(
-          liveCounter?.lastSequence ?? 0,
-          liveCounter?.registeredCount ?? 0,
-          members.length,
-        ),
+        liveCounter,
       ),
     [members, liveCounter],
   );
@@ -463,11 +459,21 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
           let prevReg = 0;
           let prevIssued = 0;
           let prevSeq = 0;
+          let prevFreed: number[] = [];
           if (counterSnap.exists()) {
             const cData = counterSnap.data() as PublicMemberCounter;
             prevReg = Number(cData.registeredCount) || 0;
             prevIssued = Number(cData.issuedCount) || 0;
             prevSeq = Number(cData.lastSequence) || 0;
+            if (Array.isArray(cData.freedSequences)) {
+              prevFreed = Array.from(
+                new Set(
+                  cData.freedSequences.filter(
+                    (n) => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n < 99999,
+                  ),
+                ),
+              ).sort((a, b) => a - b);
+            }
           }
 
           const existingSeq = extractMatriculeSequenceNumber(member.matricule);
@@ -475,6 +481,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
           let selectedSeqKey = '';
           let lockExists = false;
           let lockOwnedByThisMember = false;
+          const consumedFreed = new Set<number>();
 
           if (
             existingSeq !== null &&
@@ -498,6 +505,25 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
           }
 
           if (!selectedSeq) {
+            const freedCandidates = prevFreed.filter((n) => !otherUsedSeqs.has(n)).slice(0, 15);
+            for (const freedCandidate of freedCandidates) {
+              const seqKey = buildSequenceLockKey(freedCandidate);
+              if (!seqKey) continue;
+              const lockSnap = await tx.get(doc(db, 'sequence_locks', seqKey));
+              if (!lockSnap.exists()) {
+                selectedSeq = freedCandidate;
+                selectedSeqKey = seqKey;
+                lockExists = false;
+                lockOwnedByThisMember = false;
+                consumedFreed.add(freedCandidate);
+                break;
+              } else {
+                consumedFreed.add(freedCandidate);
+              }
+            }
+          }
+
+          if (!selectedSeq) {
             let candidateSeq = Math.max(prevSeq, prevReg, otherMaxSeq, members.length) + 1;
             for (let attempt = 0; attempt < 40; attempt++) {
               while (otherUsedSeqs.has(candidateSeq)) {
@@ -510,6 +536,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 selectedSeqKey = seqKey;
                 lockExists = false;
                 lockOwnedByThisMember = false;
+                consumedFreed.add(candidateSeq);
                 break;
               }
               candidateSeq += 1;
@@ -521,6 +548,10 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
               "Impossible d'attribuer un numéro d'ordre progressif unique pour le moment. Réessayez.",
             );
           }
+
+          const nextFreedSequences = prevFreed
+            .filter((n) => n !== selectedSeq && !consumedFreed.has(n) && !otherUsedSeqs.has(n))
+            .slice(0, 200);
 
           let oldLockToDeleteRef: ReturnType<typeof doc> | null = null;
           if (isSg && existingSeq !== null && existingSeq !== selectedSeq && !otherUsedSeqs.has(existingSeq)) {
@@ -617,6 +648,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
                 isSg || currentUser.role === 'admin_national'
                   ? selectedSeq
                   : Math.min(selectedSeq, 1),
+              freedSequences: [],
               updatedAt: serverTimestamp(),
             });
           } else {
@@ -628,6 +660,7 @@ export const InscriptionsView: React.FC<InscriptionsViewProps> = ({
               registeredCount: Math.max(prevReg, members.length),
               issuedCount: prevIssued + 1,
               lastSequence: nextLastSeq,
+              freedSequences: nextFreedSequences,
               updatedAt: serverTimestamp(),
             });
           }

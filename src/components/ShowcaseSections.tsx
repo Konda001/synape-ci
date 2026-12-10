@@ -56,7 +56,7 @@ import {
 import {
   CardTemplateId,
   computeCardExpiryDate,
-  computeNextSequentialMemberNumber,
+  computeNextAvailableSequencePreview,
   extractTeachingStartYear2,
   MemberDossier,
   NavSectionId,
@@ -1358,13 +1358,9 @@ export const PublicAdhesionView: React.FC<PublicAdhesionViewProps> = ({
 
   const nextSeqNumber = useMemo(
     () =>
-      computeNextSequentialMemberNumber(
+      computeNextAvailableSequencePreview(
         members.map((m) => m.matricule),
-        Math.max(
-          liveCounter?.lastSequence ?? 0,
-          liveCounter?.registeredCount ?? 0,
-          members.length,
-        ),
+        liveCounter,
       ),
     [members, liveCounter],
   );

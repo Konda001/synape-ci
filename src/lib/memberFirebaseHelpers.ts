@@ -699,29 +699,60 @@ export async function enrollMemberWithUniqueSequence(
     let prevReg = 0;
     let prevIssued = 0;
     let prevSeq = 0;
+    let prevFreed: number[] = [];
     if (counterSnap.exists()) {
       const cData = counterSnap.data() as PublicMemberCounter;
       prevReg = Number(cData.registeredCount) || 0;
       prevIssued = Number(cData.issuedCount) || 0;
       prevSeq = Number(cData.lastSequence) || 0;
+      if (Array.isArray(cData.freedSequences)) {
+        prevFreed = Array.from(
+          new Set(
+            cData.freedSequences.filter(
+              (n) => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n < 99999,
+            ),
+          ),
+        ).sort((a, b) => a - b);
+      }
     }
 
-    let candidateSeq = Math.max(prevSeq, prevReg, visibleMaxSeq, visibleMembers.length) + 1;
+    const consumedFreed = new Set<number>();
     let selectedSeq = 0;
     let selectedSeqKey = '';
 
-    for (let attempt = 0; attempt < 40; attempt++) {
-      while (visibleUsedSeqs.has(candidateSeq)) {
-        candidateSeq += 1;
-      }
-      const seqKey = buildSequenceLockKey(candidateSeq);
+    // 1a. Try reclaiming the lowest freed progressive sequence from a previously deleted member first
+    const availableFreedCandidates = prevFreed.filter((n) => !visibleUsedSeqs.has(n)).slice(0, 15);
+    for (const freedCandidate of availableFreedCandidates) {
+      const seqKey = buildSequenceLockKey(freedCandidate);
+      if (!seqKey) continue;
       const lockSnap = await tx.get(doc(db, 'sequence_locks', seqKey));
       if (!lockSnap.exists()) {
-        selectedSeq = candidateSeq;
+        selectedSeq = freedCandidate;
         selectedSeqKey = seqKey;
+        consumedFreed.add(freedCandidate);
         break;
+      } else {
+        consumedFreed.add(freedCandidate);
       }
-      candidateSeq += 1;
+    }
+
+    // 1b. Otherwise allocate the next progressive sequence after the highest known rank
+    if (!selectedSeq) {
+      let candidateSeq = Math.max(prevSeq, prevReg, visibleMaxSeq, visibleMembers.length) + 1;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        while (visibleUsedSeqs.has(candidateSeq)) {
+          candidateSeq += 1;
+        }
+        const seqKey = buildSequenceLockKey(candidateSeq);
+        const lockSnap = await tx.get(doc(db, 'sequence_locks', seqKey));
+        if (!lockSnap.exists()) {
+          selectedSeq = candidateSeq;
+          selectedSeqKey = seqKey;
+          consumedFreed.add(candidateSeq);
+          break;
+        }
+        candidateSeq += 1;
+      }
     }
 
     if (!selectedSeq || !selectedSeqKey) {
@@ -729,6 +760,10 @@ export async function enrollMemberWithUniqueSequence(
         "Impossible de réserver un numéro d'ordre progressif unique pour le moment. Réessayez dans un instant.",
       );
     }
+
+    const nextFreedSequences = prevFreed
+      .filter((n) => n !== selectedSeq && !consumedFreed.has(n) && !visibleUsedSeqs.has(n))
+      .slice(0, 200);
 
     const seq5 = String(selectedSeq).padStart(5, '0');
     const assignedMatricule = `${cleanPrefix}-${teachingYear2}-${seq5}`;
@@ -771,6 +806,7 @@ export async function enrollMemberWithUniqueSequence(
         registeredCount: 1,
         issuedCount: 0,
         lastSequence: Math.min(selectedSeq, 1),
+        freedSequences: [],
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -783,6 +819,7 @@ export async function enrollMemberWithUniqueSequence(
         registeredCount: prevReg + 1,
         issuedCount: prevIssued,
         lastSequence: nextLastSeq,
+        freedSequences: nextFreedSequences,
         updatedAt: serverTimestamp(),
       });
     }

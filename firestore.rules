@@ -520,7 +520,7 @@ service cloud.firestore {
 
     function isValidPublicMemberCounter(data) {
       return data.keys().hasAll(['id', 'registeredCount', 'issuedCount', 'lastSequence', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'registeredCount', 'issuedCount', 'lastSequence', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'registeredCount', 'issuedCount', 'lastSequence', 'freedSequences', 'updatedAt']) &&
         isValidId(data.id) &&
         data.registeredCount is number &&
         data.registeredCount >= 0 &&
@@ -531,6 +531,18 @@ service cloud.firestore {
         data.lastSequence is number &&
         data.lastSequence >= 0 &&
         data.lastSequence <= 1000000 &&
+        (!('freedSequences' in data) || (
+          data.freedSequences is list &&
+          data.freedSequences.size() <= 200 &&
+          (
+            data.freedSequences.size() == 0 ||
+            (
+              data.freedSequences[0] is number &&
+              data.freedSequences[0] >= 1 &&
+              data.freedSequences[0] <= 999999
+            )
+          )
+        )) &&
         data.updatedAt is timestamp;
     }
 
@@ -652,6 +664,11 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (existing().status != 'radie' || isSecretaryGeneral()) &&
+        (
+          !(existing().cardStatus in ['produite', 'distribuee']) ||
+          !existing().matricule.matches('^[A-Z0-9_-]+-[0-9]{2}-[0-9]{5}$') ||
+          incoming().matricule == existing().matricule
+        ) &&
         (
           isSecretaryGeneral() ||
           (

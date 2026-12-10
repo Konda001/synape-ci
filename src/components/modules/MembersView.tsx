@@ -38,6 +38,7 @@ import {
   buildSequenceLockKey,
   CardRequest,
   computeCardExpiryDate,
+  computeFreedSequencesSnapshot,
   computeTeachingSeniorityLabel,
   convertMatriculeWithTeachingYear,
   CotisationRecord,
@@ -46,11 +47,11 @@ import {
   extractTeachingStartYear,
   extractTeachingStartYear2,
   findDuplicateSequenceMembers,
+  isMemberCardPrinted,
   matriculeMatchesTeachingYear,
   MemberDossier,
   MemberStatus,
   PlatformSettings,
-  PublicMemberCounter,
   RegionGeoNode,
   resolveMatriculePrefix,
   SiteShowcaseConfig,
@@ -176,8 +177,67 @@ export const MembersView: React.FC<MembersViewProps> = ({
     }
   };
 
+  const isPrintedMatriculeLocked = (member: MemberDossier) =>
+    isMemberCardPrinted(member) &&
+    /^[A-Z0-9_-]+-\d{2}-\d{5}$/i.test((member.matricule || '').trim());
+
+  const markSelectedCardPrintedIfNeeded = async (member: MemberDossier) => {
+    if (!currentUser || !allowStatusEdit || member.cardStatus !== 'a_produire') return;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'members', member.id), {
+        cardStatus: 'produite',
+        cardTemplate: 'modele_1',
+        updatedAt: serverTimestamp(),
+      });
+      if (member.qrToken) {
+        batch.update(doc(db, 'card_verifications', member.qrToken), {
+          cardStatus: 'produite',
+          cardTemplate: 'modele_1',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const linkedOpenReqs = cardRequests.filter(
+        (r) => r.memberId === member.id && r.status !== 'remise' && r.status !== 'rejetee',
+      );
+      for (const req of linkedOpenReqs) {
+        batch.update(doc(db, 'card_requests', req.id), {
+          status: 'prete',
+          processedBy: currentUser.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const logId = `log-card-print-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: 'CARTE_PRODUITE',
+        targetType: 'carte',
+        targetId: member.id,
+        summary: `Impression CR80 de la carte ${member.matricule} (${member.lastName} ${member.firstName}) : numéro d'ordre verrouillé.`,
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: member.region,
+        createdAt: serverTimestamp(),
+      });
+      await withFirestoreRetry(() => batch.commit());
+      setSelectedMember((prev) =>
+        prev && prev.id === member.id ? { ...prev, cardStatus: 'produite' } : prev,
+      );
+    } catch {
+      // Non-blocking export status sync
+    }
+  };
+
   const handleSyncMatriculeWithTeachingYear = async (member: MemberDossier) => {
     if (!currentUser) return;
+    if (isPrintedMatriculeLocked(member)) {
+      setFeedback({
+        type: 'err',
+        text: "Carte déjà imprimée : le numéro d'ordre progressif de ce membre est définitivement verrouillé.",
+      });
+      return;
+    }
     setBusyId(member.id);
     const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
     const otherMatricules = members.filter((m) => m.id !== member.id).map((m) => m.matricule);
@@ -387,6 +447,25 @@ export const MembersView: React.FC<MembersViewProps> = ({
         );
       }
 
+      const updatesById = new Map(plan.updates.map((u) => [u.member.id, u]));
+      const finalAllMembers = members.map((m) => {
+        const u = updatesById.get(m.id);
+        if (!u) return m;
+        const isValidated = m.status !== 'en_attente' && m.status !== 'rejete';
+        return {
+          ...m,
+          matricule: u.nextMatricule,
+          qrToken: isValidated ? u.nextQrToken : '',
+        };
+      });
+      const finalUsedSeqKeys = new Set<string>();
+      const finalUsedQrTokens = new Set<string>();
+      for (const m of finalAllMembers) {
+        const k = buildSequenceLockKey(m.matricule);
+        if (k) finalUsedSeqKeys.add(k);
+        if (m.qrToken) finalUsedQrTokens.add(m.qrToken);
+      }
+
       let batch = writeBatch(db);
       let opCount = 0;
 
@@ -439,6 +518,16 @@ export const MembersView: React.FC<MembersViewProps> = ({
           opCount += 1;
         }
 
+        if (
+          allowRadiate &&
+          member.qrToken &&
+          member.qrToken !== nextQrToken &&
+          !finalUsedQrTokens.has(member.qrToken)
+        ) {
+          batch.delete(doc(db, 'card_verifications', member.qrToken));
+          opCount += 1;
+        }
+
         const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
         for (const req of linkedReqs) {
           batch.update(doc(db, 'card_requests', req.id), {
@@ -456,13 +545,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
         }
       }
 
-      if (allowRadiate && forceContinuous) {
+      if (allowRadiate) {
         const orphanedKeys = new Set<string>();
-        for (const m of scopedMembers) {
-          const oldSeq = extractMatriculeSequenceNumber(m.matricule);
-          if (oldSeq !== null && oldSeq > plan.maxSequence) {
-            const oldKey = buildSequenceLockKey(oldSeq);
-            if (oldKey) orphanedKeys.add(oldKey);
+        for (const item of plan.updates) {
+          const oldKey = buildSequenceLockKey(item.member.matricule);
+          if (oldKey && !finalUsedSeqKeys.has(oldKey)) {
+            orphanedKeys.add(oldKey);
           }
         }
         for (const oldKey of orphanedKeys) {
@@ -501,14 +589,16 @@ export const MembersView: React.FC<MembersViewProps> = ({
       }
 
       if (allowRadiate) {
-        const validatedCount = members.filter(
+        const snapshot = computeFreedSequencesSnapshot(finalAllMembers);
+        const validatedCount = finalAllMembers.filter(
           (m) => m.status !== 'en_attente' && m.status !== 'rejete',
         ).length;
         void setDoc(doc(db, 'public_stats', 'member_counter'), {
           id: 'member_counter',
-          registeredCount: members.length,
+          registeredCount: finalAllMembers.length,
           issuedCount: validatedCount,
-          lastSequence: Math.max(plan.maxSequence, members.length),
+          lastSequence: snapshot.maxSeq,
+          freedSequences: snapshot.freedSequences,
           updatedAt: serverTimestamp(),
         }).catch(() => undefined);
       }
@@ -531,42 +621,157 @@ export const MembersView: React.FC<MembersViewProps> = ({
     setFeedback(null);
 
     try {
-      const batch = writeBatch(db);
-      batch.delete(doc(db, 'members', target.id));
+      const prefix = resolveMatriculePrefix(settings?.matriculePrefix);
+      const remainingMembers = members.filter((m) => m.id !== target.id);
+      const reallocationPlan = buildProgressiveMatriculePlan(remainingMembers, prefix, false);
+      const updatesById = new Map(reallocationPlan.updates.map((u) => [u.member.id, u]));
 
-      if (target.qrToken) {
+      const finalRemainingMembers = remainingMembers.map((m) => {
+        const u = updatesById.get(m.id);
+        if (!u) return m;
+        const isValidated = m.status !== 'en_attente' && m.status !== 'rejete';
+        return {
+          ...m,
+          matricule: u.nextMatricule,
+          qrToken: isValidated ? u.nextQrToken : '',
+        };
+      });
+
+      const finalUsedSeqKeys = new Set<string>();
+      const finalUsedQrTokens = new Set<string>();
+      for (const m of finalRemainingMembers) {
+        const k = buildSequenceLockKey(m.matricule);
+        if (k) finalUsedSeqKeys.add(k);
+        if (m.qrToken) finalUsedQrTokens.add(m.qrToken);
+      }
+
+      let batch = writeBatch(db);
+      let opCount = 0;
+      const flushIfNeeded = async () => {
+        if (opCount >= 360) {
+          await withFirestoreRetry(() => batch.commit());
+          batch = writeBatch(db);
+          opCount = 0;
+        }
+      };
+
+      batch.delete(doc(db, 'members', target.id));
+      opCount += 1;
+
+      if (target.qrToken && !finalUsedQrTokens.has(target.qrToken)) {
         batch.delete(doc(db, 'card_verifications', target.qrToken));
+        opCount += 1;
       }
 
       const cniKey = buildCniLockKey(target.cniNumber, target.nationality);
       const otherSharesCni =
         Boolean(cniKey) &&
-        members.some(
-          (m) =>
-            m.id !== target.id && buildCniLockKey(m.cniNumber, m.nationality) === cniKey,
-        );
+        remainingMembers.some((m) => buildCniLockKey(m.cniNumber, m.nationality) === cniKey);
       if (cniKey && !otherSharesCni) {
         batch.delete(doc(db, 'cni_locks', cniKey));
-      }
-
-      const seqKey = buildSequenceLockKey(target.matricule);
-      const otherSharesSeq =
-        Boolean(seqKey) &&
-        members.some(
-          (m) => m.id !== target.id && buildSequenceLockKey(m.matricule) === seqKey,
-        );
-      if (seqKey && !otherSharesSeq) {
-        batch.delete(doc(db, 'sequence_locks', seqKey));
+        opCount += 1;
       }
 
       const linkedRequests = cardRequests.filter((r) => r.memberId === target.id);
       for (const req of linkedRequests) {
         batch.delete(doc(db, 'card_requests', req.id));
+        opCount += 1;
+        await flushIfNeeded();
       }
 
       const linkedCotisations = cotisations.filter((c) => c.memberId === target.id);
       for (const cot of linkedCotisations) {
         batch.delete(doc(db, 'cotisations', cot.id));
+        opCount += 1;
+        await flushIfNeeded();
+      }
+
+      // Immediately reassign vacated/compacted progressive numbers to unprinted members above count
+      for (const item of reallocationPlan.updates) {
+        const { member, nextMatricule, nextQrToken, sequenceNumber } = item;
+        const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
+        const issuedIso =
+          extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
+          new Date().toISOString().slice(0, 10);
+        const expiresIso = computeCardExpiryDate(issuedIso, settings?.cardValidityYears || 3);
+
+        batch.update(doc(db, 'members', member.id), {
+          matricule: nextMatricule,
+          qrToken: isValidated ? nextQrToken : '',
+          updatedAt: serverTimestamp(),
+        });
+        opCount += 1;
+
+        const seqKey = buildSequenceLockKey(sequenceNumber);
+        if (seqKey) {
+          batch.set(doc(db, 'sequence_locks', seqKey), {
+            seqKey,
+            sequenceNumber,
+            memberId: member.id,
+            ownerUid: currentUser.uid,
+            createdAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+
+        if (isValidated) {
+          batch.set(doc(db, 'card_verifications', nextQrToken), {
+            qrToken: nextQrToken,
+            matricule: nextMatricule,
+            fullName: `${member.lastName} ${member.firstName}`,
+            region: member.region,
+            section: member.section,
+            establishment: member.establishment,
+            functionTitle: member.functionTitle,
+            photoUrl: member.photoUrl,
+            memberSignatureUrl: sanitizeOptionalSignatureUrlForFirestore(member.memberSignatureUrl),
+            memberStatus: member.status,
+            cardStatus: member.cardStatus,
+            cardTemplate: 'modele_1',
+            ownerUid: member.createdBy,
+            issuedAt: issuedIso,
+            expiresAt: expiresIso,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+
+        if (
+          member.qrToken &&
+          member.qrToken !== nextQrToken &&
+          !finalUsedQrTokens.has(member.qrToken)
+        ) {
+          batch.delete(doc(db, 'card_verifications', member.qrToken));
+          opCount += 1;
+        }
+
+        const memberReqs = cardRequests.filter((r) => r.memberId === member.id);
+        for (const req of memberReqs) {
+          batch.update(doc(db, 'card_requests', req.id), {
+            matricule: nextMatricule,
+            updatedAt: serverTimestamp(),
+          });
+          opCount += 1;
+        }
+        await flushIfNeeded();
+      }
+
+      // Remove deleted & orphaned sequence_locks so freed slots can be claimed by new enrollments
+      const orphanedSeqKeys = new Set<string>();
+      const targetSeqKey = buildSequenceLockKey(target.matricule);
+      if (targetSeqKey && !finalUsedSeqKeys.has(targetSeqKey)) {
+        orphanedSeqKeys.add(targetSeqKey);
+      }
+      for (const item of reallocationPlan.updates) {
+        const oldSeqKey = buildSequenceLockKey(item.member.matricule);
+        if (oldSeqKey && !finalUsedSeqKeys.has(oldSeqKey)) {
+          orphanedSeqKeys.add(oldSeqKey);
+        }
+      }
+      for (const oldKey of orphanedSeqKeys) {
+        batch.delete(doc(db, 'sequence_locks', oldKey));
+        opCount += 1;
+        await flushIfNeeded();
       }
 
       const logId = `log-del-mem-${Date.now()}`;
@@ -575,10 +780,11 @@ export const MembersView: React.FC<MembersViewProps> = ({
         action: 'SUPPRESSION_DEFINITIVE_MEMBRE',
         targetType: 'membre',
         targetId: target.id,
-        summary: `Suppression définitive du membre ${target.lastName} ${target.firstName} (${target.matricule || target.id}) par le Secrétaire Général National.`.slice(
-          0,
-          300,
-        ),
+        summary: `Suppression définitive du membre ${target.lastName} ${target.firstName} (${target.matricule || target.id}) par le Secrétaire Général National.${
+          reallocationPlan.updates.length > 0
+            ? ` ${reallocationPlan.updates.length} numéro(s) non imprimé(s) réattribué(s).`
+            : ''
+        }`.slice(0, 300),
         actorUid: currentUser.uid,
         actorName: (currentUser.displayName || currentUser.email || 'Secrétaire Général').slice(
           0,
@@ -588,32 +794,35 @@ export const MembersView: React.FC<MembersViewProps> = ({
         region: target.region || 'National',
         createdAt: serverTimestamp(),
       });
+      opCount += 1;
 
-      await withFirestoreRetry(() => batch.commit());
+      if (opCount > 0) {
+        await withFirestoreRetry(() => batch.commit());
+      }
 
-      // Best-effort counter refresh so public count reflects remaining registered members
-      void getDoc(doc(db, 'public_stats', 'member_counter'))
-        .then((snap) => {
-          const prev = snap.exists() ? (snap.data() as PublicMemberCounter) : null;
-          const nextReg = Math.max(0, members.length - 1);
-          const nextIssued = target.matricule
-            ? Math.max(0, (Number(prev?.issuedCount) || 1) - 1)
-            : Number(prev?.issuedCount) || 0;
-          return setDoc(doc(db, 'public_stats', 'member_counter'), {
-            id: 'member_counter',
-            registeredCount: nextReg,
-            issuedCount: nextIssued,
-            lastSequence: Number(prev?.lastSequence) || 0,
-            updatedAt: serverTimestamp(),
-          });
-        })
-        .catch(() => undefined);
+      const snapshot = computeFreedSequencesSnapshot(finalRemainingMembers);
+      const validatedCount = finalRemainingMembers.filter(
+        (m) => m.status !== 'en_attente' && m.status !== 'rejete',
+      ).length;
+      void setDoc(doc(db, 'public_stats', 'member_counter'), {
+        id: 'member_counter',
+        registeredCount: finalRemainingMembers.length,
+        issuedCount: validatedCount,
+        lastSequence: snapshot.maxSeq,
+        freedSequences: snapshot.freedSequences,
+        updatedAt: serverTimestamp(),
+      }).catch(() => undefined);
 
       setSelectedMember((prev) => (prev && prev.id === target.id ? null : prev));
       setDeleteTarget(null);
       setFeedback({
         type: 'ok',
-        text: `Le dossier de ${target.lastName} ${target.firstName} (${target.matricule || target.id}) a été supprimé définitivement du registre national.`,
+        text:
+          reallocationPlan.updates.length > 0
+            ? `Le dossier de ${target.lastName} ${target.firstName} (${target.matricule || target.id}) a été supprimé définitivement et ${reallocationPlan.updates.length} numéro(s) non imprimé(s) ont été réajustés.`
+            : snapshot.freedSequences.length > 0
+              ? `Le dossier de ${target.lastName} ${target.firstName} (${target.matricule || target.id}) a été supprimé définitivement. Le numéro libéré (${String(snapshot.freedSequences[0]).padStart(5, '0')}) sera attribué à la prochaine inscription.`
+              : `Le dossier de ${target.lastName} ${target.firstName} (${target.matricule || target.id}) a été supprimé définitivement du registre national.`,
       });
     } catch (error) {
       const friendly = formatFriendlyFirestoreError(error);
@@ -1023,23 +1232,29 @@ export const MembersView: React.FC<MembersViewProps> = ({
                       Actions administratives &amp; disciplinaires (traçabilité active)
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {(!selectedMember.matricule ||
-                        duplicateMemberIdSet.has(selectedMember.id) ||
-                        !matriculeMatchesTeachingYear(
-                          selectedMember.matricule,
-                          selectedMember.teachingStartDate,
-                          resolveMatriculePrefix(settings?.matriculePrefix),
-                        )) && (
-                        <button
-                          type="button"
-                          disabled={busyId === selectedMember.id}
-                          onClick={() => handleSyncMatriculeWithTeachingYear(selectedMember)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          Mettre le N° au format officiel (
-                          {extractTeachingStartYear(selectedMember.teachingStartDate)})
-                        </button>
+                      {isPrintedMatriculeLocked(selectedMember) ? (
+                        <div className="w-full text-[11px] font-medium text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5">
+                          Carte imprimée ({selectedMember.cardStatus === 'distribuee' ? 'distribuée' : 'produite'}) — numéro d&apos;ordre progressif verrouillé.
+                        </div>
+                      ) : (
+                        (!selectedMember.matricule ||
+                          duplicateMemberIdSet.has(selectedMember.id) ||
+                          !matriculeMatchesTeachingYear(
+                            selectedMember.matricule,
+                            selectedMember.teachingStartDate,
+                            resolveMatriculePrefix(settings?.matriculePrefix),
+                          )) && (
+                          <button
+                            type="button"
+                            disabled={busyId === selectedMember.id}
+                            onClick={() => handleSyncMatriculeWithTeachingYear(selectedMember)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0E7C3A] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            Mettre le N° au format officiel (
+                            {extractTeachingStartYear(selectedMember.teachingStartDate)})
+                          </button>
+                        )
                       )}
                       {selectedMember.status !== 'actif' &&
                         (selectedMember.status !== 'radie' || allowRadiate) && (
@@ -1136,6 +1351,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                               setExportingCard('pdf');
                               try {
                                 await downloadCardSheetPdf(memberCardPayload, 'modele_1');
+                                await markSelectedCardPrintedIfNeeded(selectedMember);
                               } finally {
                                 setExportingCard(null);
                               }
@@ -1152,6 +1368,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                               setExportingCard('png');
                               try {
                                 await downloadCardSheetPng(memberCardPayload, 'modele_1');
+                                await markSelectedCardPrintedIfNeeded(selectedMember);
                               } finally {
                                 setExportingCard(null);
                               }

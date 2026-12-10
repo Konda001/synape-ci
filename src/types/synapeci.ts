@@ -33,6 +33,7 @@ export interface PublicMemberCounter {
   registeredCount: number;
   issuedCount: number;
   lastSequence: number;
+  freedSequences?: number[];
   updatedAt?: unknown;
 }
 
@@ -606,6 +607,60 @@ export function computeNextSequentialMemberNumber(
   return maxSeq + 1;
 }
 
+export function isMemberCardPrinted(
+  member?: Pick<MemberDossier, 'cardStatus'> | null,
+): boolean {
+  return member?.cardStatus === 'produite' || member?.cardStatus === 'distribuee';
+}
+
+export function computeNextAvailableSequencePreview(
+  existingMatricules: Iterable<string> = [],
+  counter?: PublicMemberCounter | null,
+): number {
+  const matList = Array.from(existingMatricules);
+  const usedSeqs = new Set<number>();
+  for (const m of matList) {
+    const parsed = extractMatriculeSequenceNumber(m);
+    if (parsed !== null && parsed > 0 && parsed < 99999) {
+      usedSeqs.add(parsed);
+    }
+  }
+  const freed = Array.isArray(counter?.freedSequences)
+    ? counter.freedSequences
+        .filter((n) => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n < 99999)
+        .filter((n) => !usedSeqs.has(n))
+        .sort((a, b) => a - b)
+    : [];
+  if (freed.length > 0) {
+    return freed[0];
+  }
+  return computeNextSequentialMemberNumber(
+    matList,
+    Math.max(counter?.lastSequence ?? 0, counter?.registeredCount ?? 0, matList.length),
+  );
+}
+
+export function computeFreedSequencesSnapshot(
+  allMembers: Pick<MemberDossier, 'matricule'>[],
+): { maxSeq: number; freedSequences: number[] } {
+  const usedSeqs = new Set<number>();
+  let maxSeq = 0;
+  for (const m of allMembers) {
+    const seq = extractMatriculeSequenceNumber(m.matricule);
+    if (seq !== null && seq > 0 && seq < 99999) {
+      usedSeqs.add(seq);
+      if (seq > maxSeq) maxSeq = seq;
+    }
+  }
+  const freedSequences: number[] = [];
+  for (let s = 1; s <= maxSeq && freedSequences.length < 200; s++) {
+    if (!usedSeqs.has(s)) {
+      freedSequences.push(s);
+    }
+  }
+  return { maxSeq, freedSequences };
+}
+
 /**
  * Builds an official SYNAPE-CI matricule with 3 structured blocks:
  *   <PREFIX>-<TEACHING_YY>-<SEQ5>
@@ -761,10 +816,12 @@ export interface ProgressiveMatriculeAssignment {
 
 /**
  * Computes progressive SYNAPE-CI-AA-XXXXX updates for all members needing one:
- * - When `forceContinuousReindex` is false: preserves valid unique existing progressive sequences
- *   while normalizing legacy formats (e.g. AAAA -> AA) and assigning missing numbers to unnumbered
- *   (including en_attente / rejete) dossiers in chronological order.
- * - When `forceContinuousReindex` is true: reindexes all members strictly 00001..N in chronological order.
+ * - Printed cards (`produite` / `distribuee`) NEVER change their progressive sequence number.
+ * - When `forceContinuousReindex` is false: preserves valid unique progressive sequences of printed
+ *   cards and in-range unprinted cards (`<= N`), while automatically moving out-of-range unprinted
+ *   cards (`> N` after a deletion) and duplicates/unnumbered dossiers into the lowest free slots.
+ * - When `forceContinuousReindex` is true: keeps printed cards locked at their sequence and compacts
+ *   all unprinted cards strictly into the lowest available slots `1..` in chronological order.
  */
 export function buildProgressiveMatriculePlan(
   allMembers: MemberDossier[],
@@ -773,38 +830,16 @@ export function buildProgressiveMatriculePlan(
 ): { updates: ProgressiveMatriculeAssignment[]; maxSequence: number } {
   const cleanPrefix = resolveMatriculePrefix(prefix);
   const ordered = sortMembersByRegistrationOrder(allMembers);
+  const totalCount = ordered.length;
   const updates: ProgressiveMatriculeAssignment[] = [];
 
-  if (forceContinuousReindex) {
-    let seq = 0;
-    for (const member of ordered) {
-      seq += 1;
-      const regJsDate = toJsDate(member.createdAt || member.validatedAt) || new Date();
-      const teachingYear2 = extractTeachingStartYear2(
-        member.teachingStartDate,
-        regJsDate.getFullYear(),
-      );
-      const nextMatricule = `${cleanPrefix}-${teachingYear2}-${String(seq).padStart(5, '0')}`;
-      const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
-      const nextQrToken = isValidated ? `QR-${nextMatricule}` : '';
-
-      if (member.matricule !== nextMatricule || (isValidated && member.qrToken !== nextQrToken)) {
-        updates.push({
-          member,
-          nextMatricule,
-          nextQrToken,
-          sequenceNumber: seq,
-        });
-      }
-    }
-    return { updates, maxSequence: seq };
-  }
-
   const usedSeqs = new Set<number>();
-  let maxValidSeq = 0;
+  let maxAssignedSeq = 0;
   const reservedPerMember = new Map<string, number>();
 
+  // 1. Printed cards are ALWAYS locked to their existing valid unique progressive sequence
   for (const member of ordered) {
+    if (!isMemberCardPrinted(member)) continue;
     const parsedSeq = extractMatriculeSequenceNumber(member.matricule);
     if (
       parsedSeq !== null &&
@@ -814,29 +849,58 @@ export function buildProgressiveMatriculePlan(
     ) {
       usedSeqs.add(parsedSeq);
       reservedPerMember.set(member.id, parsedSeq);
-      if (parsedSeq > maxValidSeq) maxValidSeq = parsedSeq;
+      if (parsedSeq > maxAssignedSeq) maxAssignedSeq = parsedSeq;
     }
   }
 
-  let nextAvailableSeq = maxValidSeq;
+  // 2. When not force-reindexing, unprinted cards with valid unique sequence <= totalCount stay in place;
+  //    unprinted cards > totalCount (left above count after a deletion) vacate their high slot so they fill gaps <= totalCount.
+  if (!forceContinuousReindex) {
+    for (const member of ordered) {
+      if (reservedPerMember.has(member.id)) continue;
+      const parsedSeq = extractMatriculeSequenceNumber(member.matricule);
+      if (
+        parsedSeq !== null &&
+        parsedSeq > 0 &&
+        parsedSeq <= totalCount &&
+        !usedSeqs.has(parsedSeq)
+      ) {
+        usedSeqs.add(parsedSeq);
+        reservedPerMember.set(member.id, parsedSeq);
+        if (parsedSeq > maxAssignedSeq) maxAssignedSeq = parsedSeq;
+      }
+    }
+  }
+
+  // 3. Fill lowest free progressive slots from 1 upward for every unreserved member
+  let nextSlotCursor = 1;
   for (const member of ordered) {
     const regJsDate = toJsDate(member.createdAt || member.validatedAt) || new Date();
     const teachingYear2 = extractTeachingStartYear2(
       member.teachingStartDate,
       regJsDate.getFullYear(),
     );
+
     let seq = reservedPerMember.get(member.id);
     if (!seq) {
-      nextAvailableSeq += 1;
-      while (usedSeqs.has(nextAvailableSeq)) {
-        nextAvailableSeq += 1;
+      while (usedSeqs.has(nextSlotCursor)) {
+        nextSlotCursor += 1;
       }
-      seq = nextAvailableSeq;
+      seq = nextSlotCursor;
       usedSeqs.add(seq);
+      nextSlotCursor += 1;
     }
-    if (seq > maxValidSeq) maxValidSeq = seq;
+    if (seq > maxAssignedSeq) maxAssignedSeq = seq;
 
-    const nextMatricule = `${cleanPrefix}-${teachingYear2}-${String(seq).padStart(5, '0')}`;
+    const existingSeq = extractMatriculeSequenceNumber(member.matricule);
+    const preservePrintedMatricule =
+      isMemberCardPrinted(member) &&
+      existingSeq === seq &&
+      /^[A-Z0-9_-]+-\d{2}-\d{5}$/i.test((member.matricule || '').trim());
+
+    const nextMatricule = preservePrintedMatricule
+      ? member.matricule.trim().toUpperCase()
+      : `${cleanPrefix}-${teachingYear2}-${String(seq).padStart(5, '0')}`;
     const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
     const nextQrToken = isValidated ? `QR-${nextMatricule}` : '';
 
@@ -854,7 +918,7 @@ export function buildProgressiveMatriculePlan(
     }
   }
 
-  return { updates, maxSequence: maxValidSeq };
+  return { updates, maxSequence: maxAssignedSeq };
 }
 
 export interface PlatformSettings {

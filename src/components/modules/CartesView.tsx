@@ -588,11 +588,57 @@ export const CartesView: React.FC<CartesViewProps> = ({
     setPrintModalOpen(true);
   };
 
+  const markCardPrintedIfNeeded = async (member: MemberDossier | null) => {
+    if (!currentUser || !member || member.cardStatus !== 'a_produire') return;
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'members', member.id), {
+        cardStatus: 'produite',
+        cardTemplate: template,
+        updatedAt: serverTimestamp(),
+      });
+      if (member.qrToken) {
+        batch.update(doc(db, 'card_verifications', member.qrToken), {
+          cardStatus: 'produite',
+          cardTemplate: template,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const linkedOpenReqs = scopedRequests.filter(
+        (r) => r.memberId === member.id && r.status !== 'remise' && r.status !== 'rejetee',
+      );
+      for (const req of linkedOpenReqs) {
+        batch.update(doc(db, 'card_requests', req.id), {
+          status: 'prete',
+          processedBy: currentUser.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const logId = `log-card-print-${Date.now()}`;
+      batch.set(doc(db, 'audit_logs', logId), {
+        id: logId,
+        action: 'CARTE_PRODUITE',
+        targetType: 'carte',
+        targetId: member.id,
+        summary: `Impression/Export CR80 de la carte ${member.matricule} (${member.lastName} ${member.firstName}) : numéro d'ordre verrouillé.`,
+        actorUid: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorRole: currentUser.role,
+        region: member.region,
+        createdAt: serverTimestamp(),
+      });
+      await withFirestoreRetry(() => batch.commit());
+    } catch {
+      // Non-blocking status sync after print/export
+    }
+  };
+
   const handleNativePrint = () => {
     setPrintNotice(null);
     let printTriggered = false;
     const onBeforePrint = () => {
       printTriggered = true;
+      void markCardPrintedIfNeeded(selectedMember);
     };
     window.addEventListener('beforeprint', onBeforePrint, { once: true });
     try {
@@ -616,6 +662,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
     setPrintNotice(null);
     try {
       await downloadCardSheetPdf(previewData, template);
+      await markCardPrintedIfNeeded(selectedMember);
     } catch (err) {
       setPrintNotice(
         err instanceof Error ? err.message : 'Erreur lors de la génération du PDF.',
@@ -631,6 +678,7 @@ export const CartesView: React.FC<CartesViewProps> = ({
     setPrintNotice(null);
     try {
       await downloadCardSheetPng(previewData, template);
+      await markCardPrintedIfNeeded(selectedMember);
     } catch (err) {
       setPrintNotice(
         err instanceof Error ? err.message : 'Erreur lors de la génération du PNG.',

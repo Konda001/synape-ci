@@ -71,9 +71,9 @@ import {
   buildSequenceLockKey,
   CardRequest,
   computeCardExpiryDate,
+  computeFreedSequencesSnapshot,
   CotisationRecord,
   extractIsoDateFromFirestore,
-  extractMatriculeSequenceNumber,
   MemberDossier,
   NavSectionId,
   PlatformSettings,
@@ -593,37 +593,35 @@ function UnifiedPortalApp() {
       .catch(() => undefined);
   }, [authReady, firebaseUser?.uid, isSg, users.length]);
 
-  // Keep /public_stats/member_counter aligned with national registry totals when SG is active
+  // Keep /public_stats/member_counter aligned with exact national registry totals & freed slots when SG is active
   useEffect(() => {
     if (!authReady || !firebaseUser || !isSg || members.length === 0) return;
-    let maxSeq = 0;
-    let issuedCount = 0;
-    for (const m of members) {
-      if (m.matricule) {
-        if (m.status !== 'en_attente' && m.status !== 'rejete') {
-          issuedCount += 1;
-        }
-        const seq = extractMatriculeSequenceNumber(m.matricule);
-        if (seq !== null && seq > maxSeq && seq < 99999) {
-          maxSeq = seq;
-        }
-      }
-    }
-    const nextReg = Math.max(members.length, memberCounter?.registeredCount ?? 0);
-    const nextIssued = Math.max(issuedCount, memberCounter?.issuedCount ?? 0);
-    const nextSeq = Math.max(maxSeq, members.length, memberCounter?.lastSequence ?? 0);
+    const snapshot = computeFreedSequencesSnapshot(members);
+    const issuedCount = members.filter(
+      (m) => m.matricule && m.status !== 'en_attente' && m.status !== 'rejete',
+    ).length;
+    const nextReg = members.length;
+    const nextSeq = snapshot.maxSeq;
+    const prevFreed = Array.isArray(memberCounter?.freedSequences)
+      ? memberCounter.freedSequences
+      : [];
+    const freedMatches =
+      prevFreed.length === snapshot.freedSequences.length &&
+      prevFreed.every((v, idx) => v === snapshot.freedSequences[idx]);
 
     if (
       !memberCounter ||
-      memberCounter.registeredCount < nextReg ||
-      memberCounter.issuedCount < nextIssued ||
-      memberCounter.lastSequence < nextSeq
+      memberCounter.registeredCount !== nextReg ||
+      memberCounter.issuedCount !== issuedCount ||
+      memberCounter.lastSequence !== nextSeq ||
+      !freedMatches
     ) {
       setDoc(doc(db, 'public_stats', 'member_counter'), {
         id: 'member_counter',
         registeredCount: nextReg,
-        issuedCount: nextIssued,
+        issuedCount,
         lastSequence: nextSeq,
+        freedSequences: snapshot.freedSequences,
         updatedAt: serverTimestamp(),
       }).catch(() => undefined);
     }
@@ -631,10 +629,8 @@ function UnifiedPortalApp() {
     authReady,
     firebaseUser?.uid,
     isSg,
-    members.length,
-    memberCounter?.registeredCount,
-    memberCounter?.issuedCount,
-    memberCounter?.lastSequence,
+    members,
+    memberCounter,
   ]);
 
   const autoNormalizedMatriculesRef = useRef(false);
@@ -668,11 +664,30 @@ function UnifiedPortalApp() {
     if (autoNormalizedMatriculesRef.current) return;
 
     autoNormalizedMatriculesRef.current = true;
+    const updatesById = new globalThis.Map(plan.updates.map((u) => [u.member.id, u]));
+    const finalAllMembers = members.map((m) => {
+      const u = updatesById.get(m.id);
+      if (!u) return m;
+      const isValidated = m.status !== 'en_attente' && m.status !== 'rejete';
+      return {
+        ...m,
+        matricule: u.nextMatricule,
+        qrToken: isValidated ? u.nextQrToken : '',
+      };
+    });
+    const finalUsedSeqKeys = new Set<string>();
+    const finalUsedQrTokens = new Set<string>();
+    for (const m of finalAllMembers) {
+      const k = buildSequenceLockKey(m.matricule);
+      if (k) finalUsedSeqKeys.add(k);
+      if (m.qrToken) finalUsedQrTokens.add(m.qrToken);
+    }
+
     const batch = writeBatch(db);
     let opCount = 0;
 
     for (const { member, nextMatricule, nextQrToken, sequenceNumber } of plan.updates) {
-      if (opCount >= 380) break;
+      if (opCount >= 350) break;
       const isValidated = member.status !== 'en_attente' && member.status !== 'rejete';
       const issuedIso =
         extractIsoDateFromFirestore(member.validatedAt || member.createdAt) ||
@@ -687,7 +702,7 @@ function UnifiedPortalApp() {
       opCount += 1;
 
       const seqKey = buildSequenceLockKey(sequenceNumber);
-      if (seqKey && opCount < 450) {
+      if (seqKey && opCount < 430) {
         batch.set(doc(db, 'sequence_locks', seqKey), {
           seqKey,
           sequenceNumber,
@@ -720,6 +735,22 @@ function UnifiedPortalApp() {
         opCount += 1;
       }
 
+      if (
+        member.qrToken &&
+        member.qrToken !== nextQrToken &&
+        !finalUsedQrTokens.has(member.qrToken) &&
+        opCount < 450
+      ) {
+        batch.delete(doc(db, 'card_verifications', member.qrToken));
+        opCount += 1;
+      }
+
+      const oldSeqKey = buildSequenceLockKey(member.matricule);
+      if (oldSeqKey && !finalUsedSeqKeys.has(oldSeqKey) && opCount < 450) {
+        batch.delete(doc(db, 'sequence_locks', oldSeqKey));
+        opCount += 1;
+      }
+
       const linkedReqs = cardRequests.filter((r) => r.memberId === member.id);
       for (const req of linkedReqs) {
         if (opCount >= 450) break;
@@ -734,18 +765,16 @@ function UnifiedPortalApp() {
     batch
       .commit()
       .then(() => {
-        const validatedCount = members.filter(
+        const snapshot = computeFreedSequencesSnapshot(finalAllMembers);
+        const validatedCount = finalAllMembers.filter(
           (m) => m.status !== 'en_attente' && m.status !== 'rejete',
         ).length;
         return setDoc(doc(db, 'public_stats', 'member_counter'), {
           id: 'member_counter',
-          registeredCount: Math.max(members.length, memberCounter?.registeredCount ?? 0),
-          issuedCount: Math.max(validatedCount, memberCounter?.issuedCount ?? 0),
-          lastSequence: Math.max(
-            plan.maxSequence,
-            members.length,
-            memberCounter?.lastSequence ?? 0,
-          ),
+          registeredCount: finalAllMembers.length,
+          issuedCount: validatedCount,
+          lastSequence: snapshot.maxSeq,
+          freedSequences: snapshot.freedSequences,
           updatedAt: serverTimestamp(),
         });
       })
